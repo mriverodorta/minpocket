@@ -5,16 +5,28 @@ permissions:
 jobs:
   source:
     runs-on: ubuntu-latest
+    # mbed TLS 3.x and Lua 5.4 match the Buildroot 2025.02 target packages.
+    container: debian:trixie-slim
     steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkg-config python3 git ca-certificates curl \
+            libdrm-dev libfdisk-dev libjson-c-dev libarchive-dev libmbedtls-dev liblua5.4-dev \
+            libcurl4-openssl-dev libpng-dev libjpeg-dev zlib1g-dev python3-pil python3-fonttools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Audit public source and history
-        run: make audit
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libdrm-dev python3
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make audit
       - name: Component checks
-        run: make check
+        # The job container is a disposable root host, so the SDK checks that
+        # read installed themes and fonts run too.
+        run: |
+          ./scripts/install-test-assets.sh
+          MP_CHECK_SYSTEM_ASSETS=1 make check
       - name: Build userspace
         run: make native

@@ -25,6 +25,10 @@ int main(void)
  mp_home_caption_text("A： B",text,sizeof text);assert(!strcmp(text,"A\nB"));
  char small[2]={42,42};mp_home_caption_text("Été",small,sizeof small);assert(!small[0]);
  small[0]=42;mp_home_caption_text("A",small,0);assert(small[0]==42);
+ struct mp_home_card scraped={.title="Golden Sun: The Lost Age"},file={.title="  Metroid - Fusion ",.title_from_file=1};
+ mp_home_card_caption(&scraped,text,sizeof text);assert(!strcmp(text,"Golden Sun\nThe Lost Age"));
+ mp_home_card_caption(&file,text,sizeof text);assert(!strcmp(text,"Metroid - Fusion"));
+ file.title="Été";mp_home_card_caption(&file,small,sizeof small);assert(!small[0]);
  assert(mp_pixel_blend(0x123456,0xabcdef,0)==0x123456);
  assert(mp_pixel_blend(0x123456,0xabcdef,255)==0xabcdef);
  assert(mp_pixel_blend(0,0xffffff,128)==0x808080);

@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "theme": "MinPocket Default",
+  "component": "Cyan Edge small battery",
+  "owner_approved": "2026-11-07",
+  "canvas_px": [
+    40,
+    20
+  ],
+  "bright_body_height_px": 18,
+  "lower_shadow_rows": 2,
+  "vertical_padding_px": 0,
+  "percentage_ink_height_px": 18,
+  "percentage_position": "left",
+  "percentage_alignment": "right",
+  "percentage_icon_gap_px": 12,
+  "readings": "rk817-battery capacity and status",
+  "unknown_percentage": "Hidden together with the battery icon until capacity is available",
+  "availability_transition_ms": 800,
+  "availability_transition": "Percentage and battery enter/exit as one group using the shared status-bar scheduler",
+  "unavailable_after_ready": "Stop charging motion; retain last valid artwork only for the exit transition",
+  "animate_states": [
+    "Charging with a valid nonzero fill"
+  ],
+  "static_states": [
+    "Full",
+    "Discharging",
+    "Not charging",
+    "Unknown"
+  ],
+  "loop_ms": 3600,
+  "rest_before_ms": 400,
+  "sweep_ms": 2400,
+  "rest_after_ms": 800,
+  "sweep_shades_left_to_right": [
+    "#7dcfff",
+    "#6eadd9",
+    "#5f8cb4",
+    "#506a8e",
+    "#414868"
+  ],
+  "cache_build": "after second confirmed refresh; rebuild only on capacity change",
+  "large_icon_visible": false,
+  "font_test_row_visible": false,
+  "fixed_percentage_fixture": false
+}

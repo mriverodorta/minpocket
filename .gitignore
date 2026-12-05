@@ -11,6 +11,7 @@
 !/design/
 !/production/
 !/scripts/
+!/framework/
 !/.github/
 !/.githooks/
 # Credentials and personal provisioning, at every directory depth.
@@ -55,6 +56,14 @@
 **/*.gz
 **/*.xz
 **/*.mps
+**/*.mpi
+**/*.mpt
+**/*.mpl
+**/*.ttf
+**/*.otf
+**/*.woff
+**/*.woff2
+**/*.bin
 **/*.mpa
 **/*.rgba
 **/*.o
@@ -63,9 +72,31 @@
 **/*.a
 **/*.log
 **/*.dSYM/
+# Owner-approved runtime binaries; exact bytes are pinned in scripts/audit-public.py.
+!/native/fonts/smooth/be-vietnam-pro.ttf
+!/native/fonts/smooth/inter.ttf
+!/native/fonts/smooth/noto-sans.ttf
+!/native/fonts/smooth/roboto.ttf
+!/native/fonts/smooth/source-sans-3.ttf
+!/native/icons/smooth/lucide.mpi
+!/native/icons/smooth/material.mpi
+!/native/icons/smooth/phosphor.mpi
+!/native/icons/smooth/tabler.mpi
+!/native/apps/file-manager/folder-banner.mps
+!/native/apps/file-manager/folder-icon.mps
+!/native/apps/input-plus/banner.mps
+!/native/scraper/banner.mps
+!/native/scraper/icon.mps
+# Text SDK ABI baselines (python3 native/sdk/abi.py) despite the .so.N in their names.
+!/native/sdk/abi/
+!/native/sdk/abi/*.abi
 # Explicitly approved documentation image; keep every other media file excluded.
 !/docs/
 /docs/*
 !/docs/images/
 /docs/images/*
 !/docs/images/minpocket-home.png
+
+# Generated application authentication is private, including temporary fragments.
+**/screenscraper-build-auth.inc
+**/.screenscraper-auth-*

@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "org.minpocket.screenshots",
+  "name": "Screenshots",
+  "version": "1.0.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "ui",
+  "entry": {
+    "path": "app"
+  },
+  "requires": {
+    "base": 1,
+    "minpocket-sdk": 1,
+    "minpocket-ui": 1,
+    "gstreamer": 1
+  },
+  "runtime_minimums": {
+    "minpocket-sdk": "1.13.0-r1",
+    "minpocket-ui": "1.28.0-r1"
+  },
+  "integration": {
+    "display": "minpocket-v1",
+    "events": true
+  },
+  "color": "#293755",
+  "icon": "icon.mps",
+  "banner": "banner.mps"
+}

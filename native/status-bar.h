@@ -3,7 +3,7 @@
 #define MINPOCKET_STATUS_BAR_H
 #include "status-indicator.h"
 
-enum { MP_STATUS_MAX_WIDTH = 640, MP_STATUS_MAX_HEIGHT = 512, MP_STATUS_INLINE_PIXELS = 640 * 32, MP_STATUS_MAX_INDICATORS = 8,
+enum { MP_STATUS_MAX_WIDTH = 640, MP_STATUS_MAX_HEIGHT = 512, MP_STATUS_INLINE_PIXELS = 640 * 32, MP_STATUS_MAX_INDICATORS = 16,
        MP_STATUS_ID_LENGTH = 31, MP_STATUS_DAMAGE_HISTORY = 8 };
 enum mp_status_result { MP_STATUS_OK = 0, MP_STATUS_INVALID = -1, MP_STATUS_DUPLICATE = -2,
     MP_STATUS_FULL = -3, MP_STATUS_OVERFLOW = -4, MP_STATUS_NOT_FOUND = -5, MP_STATUS_NOMEM = -6 };
@@ -16,7 +16,11 @@ struct mp_status_bar_item {
     struct mp_ui_rect box;
     uint64_t registered_ms, remove_ms, enabled_ms;
     unsigned reserved_width, reserved_height, extent, paint_extent, gap, margin_top, margin_bottom;
-    int valid, removing, enabled;
+    /* Bag items (any provider the theme's indicator_order does not name) reserve no width. They are
+     * shown newest-first to the left of the named items while their current width fits the space
+     * the named items leave; the rest wait until space frees. */
+    uint64_t wanted_ms;
+    int valid, removing, enabled, bag, wanted, waiting;
 };
 struct mp_status_bar {
     struct mp_theme theme;
@@ -38,7 +42,11 @@ struct mp_status_bar {
     struct { unsigned raster_builds, paints; } stats;
 };
 
-/* Default raster storage is inline. Large layouts and effect caches allocate
+/* Only the providers named in the theme's status.indicator_order (clock, Wi-Fi and battery in the
+ * default theme) reserve their maximum width, at the end of the row (far right horizontally). Every
+ * other provider is a bag item: registration never fails for lack of space, and a bag item that does
+ * not fit at its current width stays hidden until earlier items leave.
+ * Default raster storage is inline. Large layouts and effect caches allocate
  * lazily. Initialize after the boot frames; dispose before reinitializing.
  * Register caller-owned providers between ticks, never from a callback. */
 int mp_status_bar_init(struct mp_status_bar *bar, const struct mp_theme *theme,

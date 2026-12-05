@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "org.example.file-manager",
+  "name": "File Manager",
+  "version": "1.0.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "ui",
+  "icon": "assets/icon.png",
+  "entry": {"path": "bin/file-manager", "args": [], "cwd": "."},
+  "requires": {"base": 1, "cxx": 1, "images": 1, "sdl2": 1},
+  "background": true,
+  "integration": {"display": "sdl2-v1", "audio": "minpocket-v1", "tray": true, "events": true}
+}

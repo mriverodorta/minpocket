@@ -48,9 +48,9 @@ def compile_theme(path):
         any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,31}", name) for name in order) or
         len(set(order)) != len(order)):
         raise ValueError("Indicator order must contain at most eight unique native indicator IDs")
-    if status["icon_height"] not in [20, 30] or type(status["icon_height"]) is not int:
-        raise ValueError("Native status artwork supports 20px or 30px icon height")
-    integer(status["text_height"], 1, status["icon_height"])
+    if status["icon_height"] not in [20, 30, 42, 54] or type(status["icon_height"]) is not int:
+        raise ValueError("Native status artwork supports 20px, 30px, 42px or 54px icon height")
+    integer(status["text_height"], 1, min(30, status["icon_height"]))
     integer(status["text_gap"], 0, 64)
     integer(status["transition_ms"], 0, 2000)
     box = status["box"]
@@ -95,7 +95,7 @@ def compile_theme(path):
         "padding": edges(layout["padding"], 128), "margin": edges(layout["margin"], 4096),
         "gap": integer(layout["gap"], 0, 64), "overflow": choice(layout["overflow"], ["reject", "clip"], "MP_OVERFLOW_")}
     for k in ["width", "height", "min_width", "min_height", "max_width", "max_height"]:
-        lvalues[k] = integer(layout[k], 1 if k.startswith("max_") else 0, 512)
+        lvalues[k] = integer(layout[k], 1 if k.startswith("max_") else 0, 640 if k.endswith("width") else 512)
     for k in ["offset_x", "offset_y"]: lvalues[k] = integer(layout[k], -4096, 4096)
     for axis in ["width", "height"]:
         if layout["min_" + axis] > layout["max_" + axis] or (layout[axis] and not layout["min_" + axis] <= layout[axis] <= layout["max_" + axis]):

@@ -44,6 +44,12 @@ int mp_wifi_parse_signal(const char *reply)
         return MP_WIFI_NO_SIGNAL;
     return (int)signal;
 }
+enum mp_wifi_state mp_wifi_network_state(enum mp_wifi_state link,int enabled,int carrier,int has_address)
+{
+    if(link==MP_WIFI_CONNECTED)return has_address?MP_WIFI_CONNECTED:MP_WIFI_CONNECTING;
+    if(link==MP_WIFI_UNKNOWN)return enabled==1||carrier==1?MP_WIFI_CONNECTING:MP_WIFI_DISCONNECTED;
+    return link;
+}
 
 const char *mp_wifi_state_name(enum mp_wifi_state state)
 {

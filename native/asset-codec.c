@@ -7,6 +7,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+unsigned mp_asset_index(const uint32_t *pixels,size_t count,uint32_t palette[256],uint8_t *indices)
+{
+ if(!pixels||!count||!palette||!indices)return 0;
+ uint16_t slots[512]={0};unsigned colors=0;memset(palette,0,256*sizeof *palette);
+ for(size_t i=0;i<count;i++){
+  uint32_t color=pixels[i];unsigned slot=(color*UINT32_C(2654435761))>>23;
+  while(slots[slot]&&palette[slots[slot]-1]!=color)slot=(slot+1)&511;
+  if(!slots[slot]){if(colors==256)return 0;palette[colors]=color;slots[slot]=(uint16_t)++colors;}
+  indices[i]=(uint8_t)(slots[slot]-1);
+ }
+ return colors;
+}
+
 struct job {const char *source;char *output;unsigned source_bytes,output_bytes;int result;};
 static void *compress(void *context)
 {struct job *j=context;j->result=LZ4_compress_HC(j->source,j->output,(int)j->source_bytes,(int)j->output_bytes,12);return NULL;}

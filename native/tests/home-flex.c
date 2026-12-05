@@ -23,11 +23,11 @@ int main(int argc,char **argv){
  mp_home_view_key(&v,l,MP_HOME_LEFT,1800);assert(v.menu==MP_NAV_HOME);
  mp_home_view_key(&v,l,MP_HOME_UP,1800);mp_home_view_key(&v,l,MP_HOME_UP,1800);
  assert(v.menu==MP_NAV_SEARCH&&mp_home_view_key(&v,l,MP_HOME_SELECT,1800)==MP_HOME_OPEN_SEARCH);
- const enum mp_home_action destinations[]={MP_HOME_OPEN_LIBRARY,MP_HOME_OPEN_FAVORITES,MP_HOME_OPEN_COLLECTIONS,MP_HOME_OPEN_DISCOVERY,MP_HOME_OPEN_SETTINGS};
+ const enum mp_home_action destinations[]={MP_HOME_OPEN_LIBRARY,MP_HOME_OPEN_FAVORITES,MP_HOME_OPEN_COLLECTIONS,MP_HOME_OPEN_DISCOVERY,MP_HOME_OPEN_APPS,MP_HOME_OPEN_SETTINGS};
  mp_home_view_key(&v,l,MP_HOME_DOWN,1800);
- for(unsigned i=0;i<5;i++){mp_home_view_key(&v,l,MP_HOME_DOWN,1800);assert(mp_home_view_key(&v,l,MP_HOME_SELECT,1800)==destinations[i]);}
+ for(unsigned i=0;i<6;i++){mp_home_view_key(&v,l,MP_HOME_DOWN,1800);assert(mp_home_view_key(&v,l,MP_HOME_SELECT,1800)==destinations[i]);}
  mp_home_view_key(&v,l,MP_HOME_DOWN,1800);assert(v.menu==MP_NAV_SETTINGS);
- for(unsigned i=0;i<5;i++)mp_home_view_key(&v,l,MP_HOME_UP,1800);
+ for(unsigned i=0;i<6;i++)mp_home_view_key(&v,l,MP_HOME_UP,1800);
  assert(v.menu==MP_NAV_HOME);
  mp_home_view_key(&v,l,MP_HOME_SELECT,1800);assert(!v.menu_open);
  mp_home_view_key(&v,l,MP_HOME_LEFT,1800);
@@ -50,7 +50,7 @@ int main(int argc,char **argv){
  /* Synthetic catalog records exercise horizontal focus and scroll without
   * putting invented games into the production preview. */
  struct mp_home_card fixtures[5];
- for(unsigned i=0;i<5;i++)fixtures[i]=(struct mp_home_card){"fixture","Test title","Test metadata","Test description",&mp_fusion_art,MP_HOME_OPEN_GAME};
+ for(unsigned i=0;i<5;i++)fixtures[i]=(struct mp_home_card){"fixture","Test title","Test metadata","Test description",&mp_fusion_art,MP_HOME_OPEN_GAME,0};
  struct mp_home_row rows[]={ {"test-row","Test shelf",fixtures,5} };
  assert(!mp_home_view_set_rows(&v,rows,1));
  for(unsigned i=0;i<4;i++)mp_home_view_key(&v,l,MP_HOME_RIGHT,3000+i*300);
@@ -65,6 +65,21 @@ int main(int argc,char **argv){
  mp_home_view_draw(&v,&changed,l,&small,NULL,NULL);memcpy(uncached,normal,720*480*sizeof *normal);
  assert(!mp_home_view_prepare_cache(&v,&changed,l));
  mp_home_view_draw(&v,&changed,l,&small,NULL,NULL);assert(!memcmp(normal,uncached,720*480*sizeof *normal));
+ mp_home_view_dispose(&v);mp_home_view_init(&v);
+ char long_metadata[180];
+ memset(long_metadata,'W',sizeof long_metadata-1);long_metadata[sizeof long_metadata-1]=0;
+ fixtures[0].metadata=long_metadata;
+ assert(!mp_home_view_set_rows(&v,rows,1));
+ struct mp_ui_rect meta;
+ assert(mp_home_debug_bounds(&v,l,960,720,MP_HOME_FONT_META,&meta));
+ assert(meta.width==810&&meta.height==mp_font_line_height_px(l->metadata_height));
+ struct mp_home_text_layout single;
+ mp_home_text_wrap(long_metadata,meta.width,l->metadata_height,1,MP_HOME_TEXT_ELLIPSIS,&single);
+ assert(single.count==1&&single.truncated&&strstr(single.lines[0],"..."));
+ mp_home_view_key(&v,l,MP_HOME_LEFT,1000);
+ mp_home_view_tick(&v,l,960,720,1400,1);
+ assert(mp_home_debug_bounds(&v,l,960,720,MP_HOME_FONT_META,&meta));
+ assert(meta.width==604&&meta.height==mp_font_line_height_px(l->metadata_height));
  mp_home_view_dispose(&v);mp_home_view_init(&v);
  if(argc<2){puts("Home: sidebar push/reversal, routes/return, vertical shelves, idle scheduling and portrait pixels passed.");return 0;}
  unsigned mode=argc>2?(unsigned)atoi(argv[2]):0;

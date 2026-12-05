@@ -1,0 +1,1 @@
+{"format":1,"id":0,"screens":{"home":{"focus":"games","root":{"type":"shelf","id":"games","bind":"games","width":320,"height":160,"item_width":80,"item_height":60,"item_spacing":90,"focus_percent":108,"transition_ms":220,"clip":false,"on":{"accept":"item.action"},"children":[{"type":"image","id":"art","bind":"item.image","width":"grow","height":"grow","fit":"stretch"}]}}}}

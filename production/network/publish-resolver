@@ -1,0 +1,13 @@
+#!/bin/sh
+# Publish /run/minpocket-system/resolv.conf as a world-readable /run/resolv.conf (atomic). The resolver is not secret.
+set -u
+source=/run/minpocket-system/resolv.conf
+# DHCP (no manual DNS): launchpad-dhcp-base wrote /etc/resolv.conf -> /run/resolv.conf in place under the network
+# service's umask 077 (0600 root), which unprivileged apps (the Scraper worker, uid 2000) cannot read; musl then falls
+# back to 127.0.0.1 and every lookup fails (T108). Root keeps write access; everyone reads.
+if [ ! -f "$source" ]; then
+    [ ! -f /run/resolv.conf ] || chmod 0644 /run/resolv.conf
+    exit 0
+fi
+temporary=$(mktemp /run/.resolv.XXXXXXXX) || exit 1
+cat "$source" > "$temporary" && chmod 0644 "$temporary" && mv "$temporary" /run/resolv.conf || { rm -f "$temporary"; exit 1; }

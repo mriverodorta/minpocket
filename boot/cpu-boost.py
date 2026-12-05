@@ -1,5 +1,6 @@
 """MP1 CPU boot boost using the board's TCS4525 supply and RK3566 OPP."""
 from pathlib import Path
+import os
 import sys
 
 root = Path(sys.argv[1])
@@ -63,3 +64,18 @@ patch(loader, "\tulong start = get_timer(0);",
       "\tmp1_cpu_boost();\n\tulong start = get_timer(0);")
 (root / "cmd/minpocket-cpu-boost.h").write_text(
     (Path(__file__).parent / "cpu-boost.h").read_text())
+
+# Production default since 2026-11-29 (B02a, -3.5 ms; production/build.sh sets it):
+# raise the CPU right after the post-relocation device
+# scan, so board_init_r work before the SD read also runs at 1.8 GHz. Same
+# voltage-first function; the later call in cmd/minpocket.c then returns early.
+if os.environ.get("MP1_EARLY_CPU_BOOST") == "1":
+    board_r = "common/board_r.c"
+    patch(board_r, "#include <initcall.h>",
+          "#include <initcall.h>\n#include <asm/arch-rockchip/clock.h>\n#include <clk.h>\n"
+          "#include <dt-bindings/clock/rk3568-cru.h>\n#include <linux/err.h>\n"
+          '#include "../cmd/minpocket-cpu-boost.h"')
+    patch(board_r, "static void initcall_run_r(void)",
+          "static int minpocket_early_cpu_boost(void)\n{\n\tmp1_cpu_boost();\n\treturn 0;\n}\n\n"
+          "static void initcall_run_r(void)")
+    patch(board_r, "\tINITCALL(initr_dm);", "\tINITCALL(initr_dm);\n\tINITCALL(minpocket_early_cpu_boost);")

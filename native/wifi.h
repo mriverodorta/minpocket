@@ -36,6 +36,8 @@ void mp_wifi_update(struct mp_wifi *wifi, struct mp_wifi_reading reading, uint64
 struct mp_wifi_visual mp_wifi_visual(const struct mp_wifi *wifi, uint64_t now_ms, int animate);
 unsigned mp_wifi_wait_ms(const struct mp_wifi *wifi, uint64_t now_ms, int animate);
 enum mp_wifi_state mp_wifi_parse_status(const char *reply);
+/* Association alone does not establish that DHCP/manual addressing is ready. */
+enum mp_wifi_state mp_wifi_network_state(enum mp_wifi_state link,int enabled,int carrier,int has_address);
 int mp_wifi_parse_signal(const char *reply);
 const char *mp_wifi_state_name(enum mp_wifi_state state);
 /* Linux service adapter. It sends only STATUS and SIGNAL_POLL, never commands

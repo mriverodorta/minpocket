@@ -18,7 +18,8 @@ struct mp_status_indicator_ops {
     void (*tick)(void *context, const struct mp_theme *theme, struct mp_ui_clock *clock,
                  struct mp_indicator_frame *frame);
     /* Local origin (0,0), native-size pixels, clipped to this child's visible
-     * window. Zero is transparent; 1..12 are theme art, 13 is status text; 14 is development selection text. */
+     * window. Zero is transparent; 1..12 are theme art, 13 is status text;
+     * 14 is critical status or development selection text. */
     void (*paint)(const void *context, const struct mp_theme *theme, struct mp_ui_index_surface *window);
 };
 struct mp_status_indicator {

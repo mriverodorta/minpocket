@@ -162,7 +162,8 @@ static void status(void)
     struct dummy children[8];char names[8][4];
     for(unsigned i=0;i<8;++i){children[i]=(struct dummy){80-i*3,1};snprintf(names[i],4,"i%u",i);
         struct mp_status_indicator indicator={names[i],&ops,&children[i]};assert(!mp_status_bar_register(&bar,&indicator,i,0));}
-    assert(bar.large_capacity>MP_STATUS_INLINE_PIXELS);mp_status_bar_tick(&bar,1000,0);
+    /* T109 bag model: unnamed indicators reserve no raster, and this 96x195 bar fits the inline buffer. */
+    mp_status_bar_tick(&bar,1000,0);assert(!bar.large_capacity);
     assert(bar.bounds.width==96 && bar.bounds.height==195);
     assert(bar.items[1].box.y==bar.items[0].box.y+23);
     assert(!mp_status_bar_set_enabled(&bar,"i2",0,1001));mp_status_bar_tick(&bar,2000,1);assert(bar.items[2].extent==0);

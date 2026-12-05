@@ -1,0 +1,20 @@
+Enable the supported SHA224/SHA256 hardware path when the CPU advertises SHA2.
+Keep the software fallback and the existing public SHA256 context ABI.
+Do not require crypto instructions globally or use CRYPTO_ONLY.
+
+This is MinPocket's AArch64 build policy for the pinned mbedTLS 3.6.7 source.
+The original mbedTLS source remains Apache-2.0 OR GPL-2.0-or-later.
+
+--- a/include/mbedtls/mbedtls_config.h
++++ b/include/mbedtls/mbedtls_config.h
+@@ -3507,7 +3507,9 @@
+  * Uncomment to have the library check for the Armv8-A SHA-256 crypto extensions
+  * and use them if available.
+  */
+-//#define MBEDTLS_SHA256_USE_ARMV8_A_CRYPTO_IF_PRESENT
++#if defined(__aarch64__)
++#define MBEDTLS_SHA256_USE_ARMV8_A_CRYPTO_IF_PRESENT
++#endif
+ 
+ /**
+  * \def MBEDTLS_SHA256_USE_A64_CRYPTO_IF_PRESENT

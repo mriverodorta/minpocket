@@ -1,0 +1,89 @@
+#!/bin/sh
+# Validated private Network settings application. No credentials pass through here.
+set -eu
+export PATH=/bin:/sbin:/usr/sbin:/usr/bin
+umask 077
+settings=/var/lib/minpocket/applications/system-network
+runtime=/run/minpocket-system
+network=/run/launchpad/network
+valid_ip() {
+    printf '%s\n' "$1" | awk -F. 'NF!=4 {exit 1} {for(i=1;i<=4;i++)if($i !~ /^[0-9]+$/ || length($i)>3 || $i>255 || (length($i)>1 && substr($i,1,1)=="0"))exit 1; if($1==0 || $1==127 || $1>=224)exit 1}'
+}
+load() {
+    config=$1
+    if [ -f "$config" ]; then
+        content=$(cat "$config")
+    else
+        content='0 - 24 - 0 - -'
+    fi
+    case "$content" in *[!0-9.\ -]*) return 1;; esac
+    set -f
+    set -- $content
+    [ "$#" = 7 ] || return 1
+    mode=$1;address=$2;prefix=$3;gateway=$4;dns_manual=$5;dns1=$6;dns2=$7
+    case "$mode:$dns_manual" in 0:0|0:1|1:0|1:1) ;; *) return 1;; esac
+    [ "$prefix" -ge 1 ] && [ "$prefix" -le 30 ] || return 1
+    if [ "$mode" = 1 ]; then
+        valid_ip "$address" || return 1
+        [ "$gateway" = - ] || valid_ip "$gateway" || return 1
+        [ "$dns_manual" = 1 ] || return 1
+    fi
+    if [ "$dns_manual" = 1 ]; then
+        valid_ip "$dns1" || return 1
+        [ "$dns2" = - ] || valid_ip "$dns2" || return 1
+    fi
+}
+active_config() {
+    if [ -f "$runtime/network-ip-pending" ]; then printf '%s\n' "$settings/network-ip.pending"; else printf '%s\n' "$settings/network-ip.conf"; fi
+}
+dns() {
+    load "$(active_config)" || return 1
+    [ "$dns_manual" = 1 ] || return 0
+    expected=$(printf 'nameserver %s\n' "$dns1"; if [ "$dns2" != - ]; then printf 'nameserver %s\n' "$dns2"; fi)
+    [ "$(cat "$runtime/resolv.conf" 2>/dev/null || true)" != "$expected" ] || return 0
+    temporary=$(mktemp "$runtime/.network-dns.XXXXXXXX")
+    printf '%s\n' "$expected" > "$temporary"
+    mv "$temporary" "$runtime/resolv.conf"
+    /usr/libexec/minpocket-network/publish-resolver
+}
+owned_dhcp() {
+    pid=$(cat "$network/dhcp.pid" 2>/dev/null || true)
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$(cat "$network/service.pid" 2>/dev/null || true)" = "$pid" ] &&
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null || true)" = udhcpc ] &&
+        [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || true)" != Z ]
+}
+apply() {
+    load "$1" || return 1
+    if [ "$mode" = 1 ]; then
+        if owned_dhcp; then
+            kill -TERM "$pid"
+            for attempt in $(seq 50); do
+                owned_dhcp || break
+                sleep .05
+            done
+            if owned_dhcp; then return 1; fi
+        fi
+        rm -f "$network/dhcp.pid" "$network/service.pid"
+        ip addr flush dev wlan0 scope global
+        ip addr add "$address/$prefix" dev wlan0
+        if [ "$gateway" = - ]; then
+            ip route del default dev wlan0 2>/dev/null || true
+        else
+            ip route replace default via "$gateway" dev wlan0
+        fi
+        printf '%s\n' "$address" > "$network/address"
+    elif owned_dhcp; then
+        kill -USR1 "$pid"
+    else
+        udhcpc -f -i wlan0 -s /usr/libexec/minpocket-network/dhcp-hook -p "$network/dhcp.pid" -t 5 -T 3 -A 5 > "$runtime/network-dhcp-settings.log" 2>&1 &
+        printf '%s\n' "$!" > "$network/service.pid"
+    fi
+    dns
+}
+case "${1:-}" in
+    validate) load "$2" ;;
+    apply) apply "$2" ;;
+    dns) dns ;;
+    *) exit 2 ;;
+esac

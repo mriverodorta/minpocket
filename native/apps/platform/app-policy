@@ -1,0 +1,4 @@
+# MinPocket OS app policy: <capability> <app-id> (native/app-policy.h)
+direct-av org.minpocket.retroarch
+game-launch org.minpocket.retroarch
+cache-slot org.minpocket.retroarch

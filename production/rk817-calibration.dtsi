@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MP1 design charge. Charging and voltage limits come from the board data. */
+&mp1_battery {
+    charge-full-design-microamp-hours = <4000000>;
+};
+

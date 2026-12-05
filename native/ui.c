@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "ui.h"
 #include <limits.h>
+#include <string.h>
 
 void mp_ui_clock_begin(struct mp_ui_clock *clock, uint64_t now_ms, int animate)
 {
@@ -111,9 +112,21 @@ void mp_ui_fill(const struct mp_font_surface *surface, struct mp_ui_rect box, ui
     /* Follow physical scanout memory. The MP1's logical Y is contiguous;
      * row-first logical fills repeatedly flush tiny write-combining stores. */
     if (surface->y_stride == 1 || surface->y_stride == -1) {
-        for (int x = left; x < right; ++x)
-            for (int y = top; y < bottom; ++y)
-                surface->pixels[(ptrdiff_t)x * surface->x_stride + (ptrdiff_t)y * surface->y_stride] = color;
+        if (bottom <= top) return;
+        /* A reversed contiguous span has the same fill value at every pixel. */
+        int64_t start = surface->y_stride == 1 ? top : 1 - bottom;
+        size_t count = (size_t)(bottom - top);
+        for (int x = left; x < right; ++x) {
+            uint32_t *pixels = surface->pixels + (ptrdiff_t)x * surface->x_stride + start;
+            size_t i = 0;
+            for (; i + 4 <= count; i += 4) {
+                pixels[i] = color;
+                pixels[i + 1] = color;
+                pixels[i + 2] = color;
+                pixels[i + 3] = color;
+            }
+            for (; i < count; ++i) pixels[i] = color;
+        }
     } else {
         for (int y = top; y < bottom; ++y)
             for (int x = left; x < right; ++x)
@@ -130,7 +143,46 @@ void mp_ui_palette_paint(const struct mp_font_surface *surface, int x, int y,
             int dx = x + (int)col, dy = y + (int)row;
             if (dx < 0 || dy < 0 || (unsigned)dx >= surface->width || (unsigned)dy >= surface->height) continue;
             uint8_t index = source->pixels[row * source->stride + col];
-            uint32_t color = index && index < palette_size ? palette[index] : background;
+            uint32_t ink=mp_ui_index_rgba(index,palette,palette_size);
+            uint32_t color=mp_pixel_blend(background,ink&0xffffff,ink>>24);
             surface->pixels[(ptrdiff_t)dx * surface->x_stride + (ptrdiff_t)dy * surface->y_stride] = color;
         }
+}
+
+void mp_ui_index_text_px(struct mp_ui_index_surface *s,int x,int y,unsigned height,
+                         const char *text,uint8_t color)
+{
+    if(!s||!s->pixels||!text||!color||!height||height>112||s->stride<s->width)return;
+    unsigned width=mp_font_width_px(text,height);
+    int64_t left=x>0?x:0,top=(int64_t)y-(height*MP_FONT_CAP_TOP+6)/MP_FONT_CAP_HEIGHT;
+    int64_t right=(int64_t)x+width,bottom=(int64_t)y+mp_font_line_height_px(height);
+    if(right>s->width)right=s->width;
+    if(bottom>s->height)bottom=s->height;
+    if(top<0)top=0;
+    if(right<=left||bottom<=top||right>INT_MAX||bottom>INT_MAX)return;
+    uint32_t pixels[128*16];
+    for(int by=(int)top;by<bottom;by+=16)for(int bx=(int)left;bx<right;bx+=128){
+        unsigned w=(unsigned)(right-bx)<128?(unsigned)(right-bx):128;
+        unsigned h=(unsigned)(bottom-by)<16?(unsigned)(bottom-by):16;
+        memset(pixels,0,w*h*sizeof *pixels);
+        struct mp_font_surface band={pixels,w,h,1,w};
+        mp_font_draw_px(&band,x-bx,y-by,height,text,0xffffff);
+        for(unsigned row=0;row<h;row++)for(unsigned col=0;col<w;col++)
+            if(pixels[row*w+col]){uint8_t index=mp_ui_coverage_index(pixels[row*w+col]&255,color);if(index)s->pixels[(size_t)(by+(int)row)*s->stride+bx+col]=index;}
+    }
+}
+
+void mp_ui_index_mask(struct mp_ui_index_surface *s,int x,int y,unsigned size,const uint8_t *mask,unsigned edge,unsigned color,unsigned opacity)
+{
+ if(!s||!s->pixels||!mask||!size||size>128||(edge!=32&&edge!=48)||s->stride<s->width)return;
+ for(unsigned row=0;row<size;row++){int dy=y+(int)row;if(dy<0||(unsigned)dy>=s->height)continue;
+  for(unsigned col=0;col<size;col++){int dx=x+(int)col;if(dx<0||(unsigned)dx>=s->width)continue;
+   int sx=(int)(((2*col+1)*edge*128)/size)-128,sy=(int)(((2*row+1)*edge*128)/size)-128;
+   if(sx<0)sx=0;
+   if(sy<0)sy=0;
+   unsigned x0=(unsigned)sx>>8,y0=(unsigned)sy>>8,x1=x0+1<edge?x0+1:x0,y1=y0+1<edge?y0+1:y0,fx=(unsigned)sx&255,fy=(unsigned)sy&255;
+   unsigned a=(mask[y0*edge+x0]*(256-fx)+mask[y0*edge+x1]*fx),b=(mask[y1*edge+x0]*(256-fx)+mask[y1*edge+x1]*fx);
+   unsigned alpha=((a*(256-fy)+b*fy+32768)>>16);alpha=(alpha*(opacity>255?255:opacity)+127)/255;uint8_t index=mp_ui_coverage_index(alpha,color);if(index)s->pixels[(size_t)dy*s->stride+(unsigned)dx]=index;
+  }
+ }
 }

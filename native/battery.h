@@ -28,6 +28,16 @@ struct mp_battery_reading {
     enum mp_battery_state state;
 };
 
+/* One normalized setting drives capacity warnings and the tray indication. */
+static inline int mp_battery_critical_percent(int value)
+{return value==10||value==15||value==20?value:5;}
+
+struct mp_battery_sample {
+    struct mp_battery_reading reading;
+    int online, voltage_uv, minimum_uv;
+    uint64_t at_ms;
+};
+
 /* Palette indices cache the approved artwork independently of a UI toolkit.
  * Zero is the surrounding surface, supplied by the renderer. No heap needed. */
 struct mp_battery {

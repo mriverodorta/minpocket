@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "org.example.minpocket.components",
+  "name": "SDK components",
+  "version": "1.14.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "ui",
+  "entry": {
+    "path": "app"
+  },
+  "requires": {
+    "base": 1,
+    "minpocket-sdk": 1,
+    "minpocket-ui": 1
+  },
+  "runtime_minimums": {
+    "minpocket-sdk": "1.2.0-r1",
+    "minpocket-ui": "1.14.0-r1"
+  },
+  "integration": {
+    "display": "minpocket-v1"
+  }
+}

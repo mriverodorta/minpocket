@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "org.minpocket.file-transfers",
+  "name": "File Transfers",
+  "version": "1.6.1",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "service",
+  "entry": {
+    "path": "app"
+  },
+  "requires": {
+    "base": 1,
+    "minpocket-sdk": 1,
+    "minpocket-ui": 1
+  },
+  "background": true,
+  "runtime_minimums": {
+    "minpocket-sdk": "1.5.0-r1",
+    "minpocket-ui": "1.19.2-r1"
+  },
+  "integration": {
+    "display": "minpocket-v1",
+    "tray": true,
+    "events": true
+  },
+  "activation": {
+    "on_event": "org.minpocket.file-manager.copy"
+  },
+  "color": "#293755",
+  "icon": "icon.mps"
+}

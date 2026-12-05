@@ -1,0 +1,40 @@
+{
+  "source": "Official Google Fonts upstream; static regular instances use weight 400, default width, and Inter optical size 14.",
+  "fonts": [
+    {
+      "family": "inter",
+      "weight": 400,
+      "sha256": "0b48cb82bf85725eec990de253ec3fe5af15f8972f816cda57b988ead49fe018",
+      "upstream_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+      "upstream_sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+    },
+    {
+      "family": "roboto",
+      "weight": 400,
+      "sha256": "2db35e74989fa07898015790b555784097d67ddbfc45a2b7ee3e878313ba977b",
+      "upstream_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf",
+      "upstream_sha256": "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134"
+    },
+    {
+      "family": "source-sans-3",
+      "weight": 400,
+      "sha256": "ff6ab980b8eebb26c896f32d36355cf97601fdd05858baa7bf5283be313acbc0",
+      "upstream_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/SourceSans3%5Bwght%5D.ttf",
+      "upstream_sha256": "042fe2cc0b933e328410d7acbd0aa6a1873dca5aef81875f4bc214b08825c7b9"
+    },
+    {
+      "family": "noto-sans",
+      "weight": 400,
+      "sha256": "d3705b65420b060d463e5e8da4679b1875c8456b5aefbb322109c07e326c5e53",
+      "upstream_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf",
+      "upstream_sha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"
+    },
+    {
+      "family": "be-vietnam-pro",
+      "weight": 400,
+      "sha256": "3a092697c2e8c005e46ab787fb9b69398e81812cddc96f1d6fa1e8ae4e8d9418",
+      "upstream_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bevietnampro/BeVietnamPro-Regular.ttf",
+      "upstream_sha256": "cd1ef6e9d7db28ad5cdb88a65ccbe693870e60d340b791f349d248342b4fe4c3"
+    }
+  ]
+}

@@ -90,7 +90,7 @@ void mp_home_game_draw(const struct mp_font_surface *s,const struct mp_theme *t,
         for(unsigned x=0;x<w;x++)for(unsigned y=0;y<h;y++){
             int dx=left+(int)x,dy=top+(int)y;
             if(dx>=0&&dy>=0&&(unsigned)dx<s->width&&(unsigned)dy<s->height)
-                s->pixels[dx*s->x_stride+dy*s->y_stride]=art->palette[art->pixels[(unsigned)((uint64_t)y*art->height/h)*art->width+(unsigned)((uint64_t)x*art->width/w)]];
+                s->pixels[dx*s->x_stride+dy*s->y_stride]=(art->palette?art->palette[art->pixels[(unsigned)((uint64_t)y*art->height/h)*art->width+(unsigned)((uint64_t)x*art->width/w)]]:((const uint32_t *)art->pixels)[(unsigned)((uint64_t)y*art->height/h)*art->width+(unsigned)((uint64_t)x*art->width/w)]);
         }
     }
     excerpt(s,572,236,340,description,t->colors.status_text);

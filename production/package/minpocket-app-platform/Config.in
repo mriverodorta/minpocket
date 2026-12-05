@@ -1,0 +1,13 @@
+config BR2_PACKAGE_MINPOCKET_APP_PLATFORM
+	bool "MinPocket late application installer and shared shell"
+	depends on BR2_aarch64
+	depends on BR2_USE_WCHAR
+	select BR2_PACKAGE_BUSYBOX
+	select BR2_PACKAGE_JSON_C
+	select BR2_PACKAGE_MBEDTLS
+	select BR2_PACKAGE_LIBARCHIVE
+	select BR2_PACKAGE_E2FSPROGS
+	select BR2_PACKAGE_E2FSPROGS_RESIZE2FS
+	help
+	  ZIP .app installation, shared runtimes and growable ext4 storage.
+	  Tools and their dependencies are separated from the boot initramfs.

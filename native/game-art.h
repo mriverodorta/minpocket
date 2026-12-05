@@ -3,6 +3,7 @@
 #define MP_GAME_ART_H
 #include <stdint.h>
 #include <stddef.h>
+/* palette == NULL selects row-major opaque uint32_t RGB source pixels. */
 struct mp_game_art { unsigned width,height; const uint8_t *pixels; const uint32_t *palette; };
 extern const struct mp_game_art mp_fusion_art;
 extern const struct mp_game_art mp_preview_final_fantasy_vi;

@@ -3,10 +3,10 @@
 #ifndef MP_NAVIGATION_DEFAULT_H
 #define MP_NAVIGATION_DEFAULT_H
 #include <stdint.h>
-#define MP_NAVIGATION_ABI UINT64_C(0xa6794d3cefd6e425)
+#define MP_NAVIGATION_ABI UINT64_C(0x636b40900810661f)
 enum mp_navigation_item {
  MP_NAV_SEARCH, MP_NAV_HOME, MP_NAV_LIBRARY, MP_NAV_FAVORITES,
- MP_NAV_COLLECTIONS, MP_NAV_DISCOVERY, MP_NAV_SETTINGS, MP_NAV_COUNT
+ MP_NAV_COLLECTIONS, MP_NAV_DISCOVERY, MP_NAV_APPS, MP_NAV_SETTINGS, MP_NAV_COUNT
 };
 #ifdef MP_NAVIGATION_PIXELS
 static const struct mp_navigation_entry {
@@ -119,6 +119,24 @@ static const struct mp_navigation_entry {
   {0,2,1,4,2,0,1,4,2,0,2,1,4,2,0,1},
   {0,2,2,0,1,1,0,0,1,4,2,2,0,1,1,0},
   {0,0,1,1,0,0,0,0,0,0,1,1,1,0,0,0},
+ }},
+ {"Apps", MP_HOME_OPEN_APPS, {
+  {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+  {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+  {0,0,4,4,4,4,4,0,0,4,4,4,4,4,0,0},
+  {0,0,2,1,1,1,2,0,0,2,1,1,1,2,0,0},
+  {0,0,2,1,1,1,2,0,0,2,1,1,1,2,0,0},
+  {0,0,2,1,1,1,2,0,0,2,1,1,1,2,0,0},
+  {0,0,2,2,2,2,2,0,0,2,2,2,2,2,0,0},
+  {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+  {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+  {0,0,4,4,4,4,4,0,0,4,4,4,4,4,0,0},
+  {0,0,2,1,1,1,2,0,0,2,1,1,1,2,0,0},
+  {0,0,2,1,1,1,2,0,0,2,1,1,1,2,0,0},
+  {0,0,2,1,1,1,2,0,0,2,1,1,1,2,0,0},
+  {0,0,2,2,2,2,2,0,0,2,2,2,2,2,0,0},
+  {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+  {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
  }},
  {"Settings", MP_HOME_OPEN_SETTINGS, {
   {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},

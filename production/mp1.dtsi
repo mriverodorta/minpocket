@@ -1,12 +1,41 @@
 // SPDX-License-Identifier: (GPL-2.0-only OR MIT)
 // MP1 board wiring from the stock-derived local MP1 platform description.
 // The first launcher frames use the RAM root. Start SD after the second refresh.
-&sdmmc0 { minipocket,defer-sd; };
+// SD1 runs UHS-I SDR104 like stock LoongOS (150 MHz, 1.8 V signalling through
+// vccio_sd/vccio3). Measured 2026-11-30: ~61 MB/s vs ~22 MB/s at 50 MHz high speed.
+&sdmmc0 {
+    minipocket,defer-sd;
+    /delete-property/ no-1-8-v;
+    max-frequency = <150000000>;
+    sd-uhs-sdr50;
+    sd-uhs-sdr104;
+    /* Owner decision 2026-12-02: SDR104 tuning sweeps 36 phases (10-degree steps) instead of 360. Same
+     * middle-of-widest-window choice (phase 350 on the MP1 card); ~11.6 ms instead of ~120 ms on most boots. */
+    rockchip,desired-num-phases = <36>;
+};
+
+&sdmmc2 {
+    minipocket,defer-sd;
+    bus-width = <4>;
+    cap-sd-highspeed;
+    max-frequency = <50000000>;
+    no-1-8-v;
+    no-mmc;
+    no-sdio;
+    disable-wp;
+    pinctrl-names = "default";
+    pinctrl-0 = <&sdmmc2m1_bus4 &sdmmc2m1_cmd &sdmmc2m1_clk &sdmmc2m1_det>;
+    vmmc-supply = <&vcc_sd>;
+    vqmmc-supply = <&vcc2v8_dvp>;
+    status = "okay";
+};
 
 / {
     mp1_speaker_amp: speaker-amplifier {
         compatible = "simple-audio-amplifier";
         enable-gpios = <&gpio0 RK_PC0 GPIO_ACTIVE_HIGH>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&mp1_speaker_enable>;
         sound-name-prefix = "Speaker Amp";
     };
 
@@ -19,7 +48,10 @@
         simple-audio-card,aux-devs = <&mp1_speaker_amp>;
         simple-audio-card,widgets = "Headphone", "Headphones", "Speaker", "Internal Speakers";
         simple-audio-card,routing = "Headphones", "HPOL", "Headphones", "HPOR",
-            "Speaker Amp INL", "SPKO", "Internal Speakers", "Speaker Amp OUTL";
+            "Speaker Amp INL", "HPOL", "Speaker Amp INR", "HPOR",
+            "Internal Speakers", "Speaker Amp OUTL",
+            "Internal Speakers", "Speaker Amp OUTR";
+        simple-audio-card,pin-switches = "Internal Speakers";
         simple-audio-card,cpu { sound-dai = <&i2s1_8ch>; };
         simple-audio-card,codec { sound-dai = <&rk817>; };
     };
@@ -48,6 +80,14 @@
     };
 };
 
+&pinctrl {
+    audio-amplifier {
+        mp1_speaker_enable: speaker-enable {
+            rockchip,pins = <0 RK_PC0 RK_FUNC_GPIO &pcfg_pull_up>;
+        };
+    };
+};
+
 &rk817 {
     clocks = <&cru I2S1_MCLKOUT_TX>;
     clock-names = "mclk";
@@ -55,6 +95,21 @@
     assigned-clock-parents = <&cru CLK_I2S1_8CH_TX>;
     #sound-dai-cells = <0>;
     pinctrl-0 = <&i2s1m0_mclk>, <&pmic_int_l>;
+};
+
+/* PMIC bus (RK817 + TCS4525) at Standard-mode 100 kHz, as stock LoongOS, DarkOS and ROCKNIX use. From the night of
+ * 2026-12-01 every transfer NAKed at 400 kHz in Linux (error -6), on all cards and builds, so no PMIC regulators, SD,
+ * power key or charger (T001, 2026-12-02). The cause was PMUIO2 in 1.8 V mode (fixed above, T098, 2026-12-03); 100 kHz
+ * stays until faster speeds are re-tested. Costs about 39 ms of serialized PMIC traffic at startup versus 400 kHz. */
+/* PMUIO2 (i2c0 pins) is a 3.3 V domain (stock LoongOS: PMU_GRF_IO_VSEL2 = 0x30). 1.8 V mode made the RK817 NAK (T098). */
+&pmu_io_domains {
+    pmuio2-supply = <&vcc3v3_pmu>;
+};
+
+/* DO NOT CHANGE (owner, 2026-12-03; journal/BASELINE.md): the PMIC bus stays at 100 kHz. 400 kHz failed in Linux
+ * (broken boot) and in U-Boot (+4.9 s) even with PMUIO2 at 3.3 V (T098). Only the owner can reopen this. */
+&i2c0 {
+    clock-frequency = <100000>;
 };
 
 &i2s1_8ch {
@@ -73,3 +128,5 @@
     mali-supply = <&vdd_gpu>;
     status = "okay";
 };
+
+&wdt { status = "okay"; };

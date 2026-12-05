@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "org.minpocket.example.scenes",
+  "name": "SDK / Declarative scenes",
+  "version": "1.0.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "ui",
+  "entry": {"path": "app", "args": ["layout.mpl"]},
+  "requires": {"base": 1, "minpocket-sdk": 1, "minpocket-ui": 1},
+  "runtime_minimums": {"minpocket-sdk": "1.4.1-r1", "minpocket-ui": "1.16.3-r1"},
+  "background": true,
+  "integration": {"display": "minpocket-v1", "audio": "minpocket-v1", "tray": true, "events": true}
+}

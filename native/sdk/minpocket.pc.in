@@ -1,0 +1,8 @@
+prefix=@PREFIX@
+libdir=${prefix}/lib
+includedir=${prefix}/include
+Name: MinPocket
+Description: MinPocket graphical application and session client ABI 1
+Version: 1.7.0
+Libs: -L${libdir} -lminpocket
+Cflags: -I${includedir}

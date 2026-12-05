@@ -1,0 +1,28 @@
+/* eMMC todo 3.2 (opt-in MP1_EMMC=1): internal eMMC in HS400 Enhanced Strobe, the mode proven read-only on
+ * 2026-11-30 (localdev/emmc-speed-20261130: ~275 MB/s, no errors). Properties follow the stock LoongOS DT
+ * (8-bit, non-removable) and production/dev/emmc-read.dtsi. Aliases keep the SD card mmc0 (mmcblk0) and
+ * Wi-Fi mmc1; the eMMC is mmc3 (mmcblk3).
+ * minipocket,defer-emmc: the host does not probe at boot. The launcher (or a shell, for the read-only check)
+ * releases it after the second refresh:
+ *   echo 1 > /sys/module/sdhci_of_dwcmshc/parameters/minpocket_emmc_ready
+ *   echo fe310000.mmc > /sys/bus/platform/drivers/sdhci-dwcmshc/bind */
+/ {
+	aliases {
+		mmc1 = &sdmmc1;
+		mmc2 = &sdmmc2;
+		mmc3 = &sdhci;
+	};
+};
+
+&sdhci {
+	minipocket,defer-emmc;
+	bus-width = <8>;
+	no-sdio;
+	no-sd;
+	non-removable;
+	max-frequency = <200000000>;
+	mmc-hs200-1_8v;
+	mmc-hs400-1_8v;
+	mmc-hs400-enhanced-strobe;
+	status = "okay";
+};

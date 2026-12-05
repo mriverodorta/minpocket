@@ -2,6 +2,8 @@ config BR2_PACKAGE_MINPOCKET_LAUNCHER
 	bool "MinPocket launcher"
 	depends on BR2_aarch64
 	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on !BR2_STATIC_LIBS
 	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_TINYALSA
 	help
-	  Native DRM launcher and PID 1 for the MiniLoong Pocket 1.
+	  Native DRM launcher and its PID 1 supervisor for the MiniLoong Pocket 1.

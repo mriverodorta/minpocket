@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _GNU_SOURCE
 #include "status.h"
+#include "storage-layout.h"
 #include <fcntl.h>
 #include <glob.h>
 #include <inttypes.h>
@@ -15,12 +16,10 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SECTOR 512
-#define DATA_START 294912
-#define BOOT_TYPE "A60B0000-0000-4C7E-8000-015E00004DB7"
-#define LINUX_TYPE "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 #define DATA_TYPE "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 
 static void status(const char *value)
@@ -66,26 +65,8 @@ static int partition_matches(struct fdisk_context *context, size_t index,
     return matches;
 }
 
-static int known_layout(struct fdisk_context *context, int development, int *existing)
-{
-    size_t index = development ? 3 : 2;
-    struct fdisk_table *table = NULL;
-    if (fdisk_get_partitions(context, &table) || !table)
-        return 0;
-    size_t count = fdisk_table_get_nents(table);
-    fdisk_unref_table(table);
-    if (count != index && count != index + 1)
-        return 0;
-    *existing = count == index + 1;
-    return partition_matches(context, 0, "uboot", BOOT_TYPE, 16384, 8192) &&
-           partition_matches(context, 1, "minpocket", LINUX_TYPE, 32768,
-                             development ? 196608 : 262144) &&
-           (!development || partition_matches(context, 2, "minpocket-dev",
-                                               LINUX_TYPE, 229376, 65536)) &&
-           (!*existing || partition_matches(context, index, "Data", DATA_TYPE, DATA_START, 0));
-}
-
-static int add_data_entry(struct fdisk_context *context, size_t index, uint64_t sectors)
+static int add_entry(struct fdisk_context *context, size_t index, uint64_t start,
+                     uint64_t sectors, const char *name)
 {
     struct fdisk_partition *part = fdisk_new_partition();
     if (!part)
@@ -94,21 +75,21 @@ static int add_data_entry(struct fdisk_context *context, size_t index, uint64_t 
         fdisk_get_label(context, "gpt"), DATA_TYPE);
     int ret = -1;
     if (type && !fdisk_partition_set_partno(part, index) &&
-        !fdisk_partition_set_start(part, DATA_START) &&
+        !fdisk_partition_set_start(part, start) &&
         !fdisk_partition_set_size(part, sectors) &&
         !fdisk_partition_size_explicit(part, 1) &&
-        !fdisk_partition_set_name(part, "Data") &&
+        !fdisk_partition_set_name(part, name) &&
         !fdisk_partition_set_type(part, type)) {
         size_t actual;
         if (!fdisk_add_partition(context, part, &actual) && actual == index &&
-            partition_matches(context, index, "Data", DATA_TYPE, DATA_START, sectors))
+            partition_matches(context, index, name, DATA_TYPE, start, sectors))
             ret = 0;
     }
     fdisk_unref_partition(part);
     return ret;
 }
 
-static int format_data(int whole, const char *disk, int number, uint64_t bytes)
+static int format_data(int whole, const char *disk, int number, uint64_t bytes, const char *label)
 {
     char partition[72];
     int written = snprintf(partition, sizeof partition, "%sp%d", disk, number);
@@ -140,7 +121,7 @@ static int format_data(int whole, const char *disk, int number, uint64_t bytes)
             _exit(127);
         char pinned[32];
         snprintf(pinned, sizeof pinned, "/proc/self/fd/%d", fd);
-        execl("/usr/sbin/mkfs.exfat", "mkfs.exfat", "-L", "Data", pinned, (char *)NULL);
+        execl("/sbin/mkfs.exfat", "mkfs.exfat", "-L", label, pinned, (char *)NULL);
         _exit(127);
     }
     close(fd);
@@ -150,40 +131,101 @@ static int format_data(int whole, const char *disk, int number, uint64_t bytes)
     return waitpid(child, &result, 0) == child && WIFEXITED(result) && !WEXITSTATUS(result) ? 0 : -1;
 }
 
-static int provision(struct fdisk_context *context, int fd, const char *disk, int development)
+/* Layout v2: read the GPT into the shared table form. */
+static int v2_layout(struct fdisk_context *context, int *games)
 {
-    int existing;
-    if (!fdisk_is_label(context, GPT) || fdisk_get_sector_size(context) != SECTOR ||
-        !known_layout(context, development, &existing))
+    struct fdisk_table *table = NULL;
+    if (fdisk_get_partitions(context, &table) || !table)
+        return 0;
+    size_t count = fdisk_table_get_nents(table);
+    fdisk_unref_table(table);
+    if (count != MP_STORAGE_V3_FIXED && count != MP_STORAGE_V3_FIXED + 1)
+        return 0;
+    struct mp_storage_part parts[MP_STORAGE_V3_FIXED + 1];
+    struct fdisk_partition *held[MP_STORAGE_V3_FIXED + 1] = {0};
+    int ok = 1;
+    for (size_t i = 0; i < count && ok; ++i) {
+        if (fdisk_get_partition(context, i, &held[i]) || !held[i]) { ok = 0; break; }
+        struct fdisk_parttype *kind = fdisk_partition_get_type(held[i]);
+        parts[i] = (struct mp_storage_part){fdisk_partition_get_name(held[i]),
+                                            kind ? fdisk_parttype_get_string(kind) : "",
+                                            fdisk_partition_get_start(held[i]),
+                                            fdisk_partition_get_size(held[i])};
+    }
+    ok = ok && mp_storage_v3_match(parts, count, games);
+    for (size_t i = 0; i < count; ++i)
+        if (held[i]) fdisk_unref_partition(held[i]);
+    return ok;
+}
+
+/* Todo 2.3: the games partition is read-only from boot, so it is dirty only after a power loss while
+ * File Manager had it writable, or when another system left it so. The kernel never clears a dirty
+ * flag it found at mount; only fsck does. Check the boot sector's VolumeDirty bit (one 512-byte
+ * read) and repair before anything mounts the partition. A clean card costs nothing more. */
+static void repair_games(const char *disk)
+{
+    char device[64];
+    if (snprintf(device, sizeof device, "%sp%u", disk, (unsigned)MP_STORAGE_V3_FIXED + 1) >= (int)sizeof device)
+        return;
+    unsigned char sector[512];
+    int fd = open(device, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return;
+    ssize_t got = pread(fd, sector, sizeof sector, 0);
+    close(fd);
+    if (got != (ssize_t)sizeof sector || memcmp(sector + 3, "EXFAT   ", 8) || !((sector[106] | sector[107] << 8) & 2))
+        return;
+    struct timespec begin, end;
+    clock_gettime(CLOCK_MONOTONIC, &begin);
+    pid_t child = fork();
+    if (!child) {
+        execl("/sbin/fsck.exfat", "fsck.exfat", "-p", device, (char *)NULL);
+        _exit(127);
+    }
+    int result = -1;
+    if (child > 0)
+        (void)waitpid(child, &result, 0);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    long ms = (end.tv_sec - begin.tv_sec) * 1000 + (end.tv_nsec - begin.tv_nsec) / 1000000;
+    int log = open("/run/minpocket-games-repair", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (log >= 0) {
+        dprintf(log, "dirty=1 fsck_exit=%d ms=%ld\n", child > 0 && WIFEXITED(result) ? WEXITSTATUS(result) : -1, ms);
+        close(log);
+    }
+}
+
+/* v2 never formats apps/data (the image builder creates them). On an SD card with room
+ * after `data`, add the exFAT `games` partition: format it before publishing its GPT entry. */
+static int provision_v2(struct fdisk_context *context, int fd, const char *disk, int games)
+{
+    int marker = open(MP_STORAGE_V3_MARKER, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (marker < 0 || close(marker))
         return -1;
-    if (existing) {
+    uint64_t last = fdisk_get_last_lba(context);
+    uint64_t capacity = fdisk_get_nsectors(context);
+    if (games || capacity < 34 || last + 1 < MP_STORAGE_V3_GAMES_START + MP_STORAGE_V3_GAMES_MIN ||
+        last != capacity - 34) {
+        if (games)
+            repair_games(disk);
         status("existing");
         return 0;
     }
-
-    uint64_t last = fdisk_get_last_lba(context);
-    uint64_t capacity = fdisk_get_nsectors(context);
-    if (last < DATA_START + 16383 || capacity < 34 || last != capacity - 34)
-        return -1;
-    uint64_t sectors = last - DATA_START + 1;
-    size_t index = development ? 3 : 2;
+    uint64_t sectors = last - MP_STORAGE_V3_GAMES_START + 1;
     status("initializing");
-    /* Move the original backup GPT out of the region before formatting it. */
-    if (fdisk_write_disklabel(context) || fsync(fd) || add_data_entry(context, index, sectors))
+    if (fdisk_write_disklabel(context) || fsync(fd) ||
+        add_entry(context, MP_STORAGE_V3_FIXED, MP_STORAGE_V3_GAMES_START, sectors, "games"))
         return -1;
-
-    /* Format before publishing the GPT entry. A restart can repeat this step. */
     struct blkpg_partition part = {
-        .start = (int64_t)DATA_START * SECTOR,
+        .start = (int64_t)MP_STORAGE_V3_GAMES_START * SECTOR,
         .length = (int64_t)sectors * SECTOR,
-        .pno = (int)index + 1,
+        .pno = (int)MP_STORAGE_V3_FIXED + 1,
     };
     struct blkpg_ioctl_arg command = {
         .op = BLKPG_ADD_PARTITION, .datalen = sizeof part, .data = &part,
     };
     if (ioctl(fd, BLKPG, &command))
         return -1;
-    if (format_data(fd, disk, part.pno, sectors * SECTOR)) {
+    if (format_data(fd, disk, part.pno, sectors * SECTOR, "Games")) {
         command.op = BLKPG_DEL_PARTITION;
         ioctl(fd, BLKPG, &command);
         return -1;
@@ -194,9 +236,18 @@ static int provision(struct fdisk_context *context, int fd, const char *disk, in
     return 0;
 }
 
+/* Layout v2 only (layout v1 retired 2026-12-01). */
+static int provision(struct fdisk_context *context, int fd, const char *disk)
+{
+    int games;
+    if (fdisk_is_label(context, GPT) && fdisk_get_sector_size(context) == SECTOR &&
+        v2_layout(context, &games))
+        return provision_v2(context, fd, disk, games);
+    return -1;
+}
+
 int main(void)
 {
-    int development = !access("/sys/firmware/devicetree/base/chosen/minipocket,development", F_OK);
     char disk[64];
     int fd = open_sd(disk, sizeof disk);
     /* Keep the lock across GPT inspection, formatting, and the final GPT write.
@@ -217,7 +268,7 @@ int main(void)
     if (context && fd >= 0 && !fstat(fd, &st) && S_ISBLK(st.st_mode)) {
         fdisk_disable_dialogs(context, 1);
         if (!fdisk_assign_device_by_fd(context, fd, disk, 0))
-            ret = provision(context, fd, disk, development);
+            ret = provision(context, fd, disk);
     }
     if (context)
         fdisk_unref_context(context);

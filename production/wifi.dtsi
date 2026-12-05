@@ -1,0 +1,6 @@
+// minpocket-services enables the radio after the second display refresh.
+&sdmmc1 {
+	minipocket,defer-wifi;
+	keep-power-in-suspend;
+};
+&mp1_wifi_pwrseq { minipocket,defer-wifi; };

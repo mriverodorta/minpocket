@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "battery-policy.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static unsigned feed(struct mp_battery_policy *policy, uint64_t at, int level,
+    int voltage)
+{
+    const struct mp_battery_sample sample = {
+        .reading = {level, MP_BATTERY_DISCHARGING}, .online = 0,
+        .voltage_uv = voltage, .minimum_uv = 3400000, .at_ms = at,
+    };
+    return mp_battery_policy_update(policy, &sample, at, 5);
+}
+
+static void startup_transient(void)
+{
+    struct mp_battery_policy policy = {0};
+    /* Recorded boot ADC value, then the first refreshed healthy value. */
+    for (uint64_t at = 300; at < 8300; at += 2000)
+        assert(feed(&policy, at, 52, 3044190) == 0);
+    assert(feed(&policy, 8300, 52, 3848280) == 0);
+    assert(feed(&policy, 10300, 52, 3848280) == 0);
+    assert(!policy.warned && !policy.low);
+    /* Suppression must not consume the later genuine warning. */
+    assert(feed(&policy, 12300, 5, 3500000) == MP_BATTERY_WARN);
+}
+
+static void low_capacity(void)
+{
+    for (int level = 0; level <= 5; ++level) {
+        struct mp_battery_policy policy = {0};
+        assert(feed(&policy, 300, level, 3600000) == MP_BATTERY_WARN);
+        assert(feed(&policy, 2300, level, 3600000) == 0);
+        assert(!policy.low);
+    }
+    struct mp_battery_policy policy = {0};
+    assert(feed(&policy, 300, 6, 3600000) == 0);
+    assert(feed(&policy, 2300, -1, 3600000) == 0);
+}
+
+static void critical_voltage(void)
+{
+    struct mp_battery_policy policy = {0};
+    assert(feed(&policy, 300, 52, 3044190) == 0);
+    for (uint64_t at = 2300; at <= 6300; at += 2000)
+        assert(feed(&policy, at, 52, 3044190) == 0);
+    assert(feed(&policy, 8299, 52, 3044190) == 0);
+    assert(feed(&policy, 8300, 52, 3044190) ==
+        (MP_BATTERY_WARN | MP_BATTERY_SHUTDOWN));
+    assert(feed(&policy, 10300, 52, 3044190) == MP_BATTERY_SHUTDOWN);
+    assert(feed(&policy, 12300, 52, 3848280) == 0);
+    assert(!policy.low);
+
+    /* A genuinely low percentage warns immediately, with the same cutoff. */
+    policy = (struct mp_battery_policy){0};
+    assert(feed(&policy, 300, 2, 3300000) == MP_BATTERY_WARN);
+    for (uint64_t at = 2300; at < 8300; at += 2000)
+        assert(feed(&policy, at, 2, 3300000) == 0);
+    assert(feed(&policy, 8300, 2, 3300000) == MP_BATTERY_SHUTDOWN);
+}
+
+static void startup_boundary(void)
+{
+    struct mp_battery_policy policy = {0};
+    assert(feed(&policy, 9999, 52, 3400000) == 0);
+    assert(feed(&policy, 10000, 52, 3400000) == MP_BATTERY_WARN);
+    assert(feed(&policy, 12000, 52, 3400001) == 0);
+    assert(!policy.low);
+    policy = (struct mp_battery_policy){0};
+    assert(feed(&policy, 20000, 52, 3400000) == MP_BATTERY_WARN);
+    for (uint64_t at = 22000; at < 28000; at += 2000)
+        assert(feed(&policy, at, 52, 3400000) == 0);
+    assert(feed(&policy, 28000, 52, 3400000) == MP_BATTERY_SHUTDOWN);
+}
+
+static void invalid_samples(void)
+{
+    const struct mp_battery_sample valid = {
+        .reading = {3, MP_BATTERY_DISCHARGING}, .online = 0,
+        .voltage_uv = 3300000, .minimum_uv = 3400000, .at_ms = 20000,
+    };
+    for (unsigned test = 0; test < 9; ++test) {
+        struct mp_battery_policy policy = {0};
+        struct mp_battery_sample sample = valid;
+        uint64_t now = sample.at_ms;
+        switch (test) {
+        case 0: sample.online = -1; break;
+        case 1: sample.online = 1; break;
+        case 2: sample.reading.state = MP_BATTERY_UNKNOWN; break;
+        case 3: sample.reading.state = MP_BATTERY_CHARGING; break;
+        case 4: sample.voltage_uv = 2699999; break;
+        case 5: sample.voltage_uv = 4450001; break;
+        case 6: sample.minimum_uv = 3399999; break;
+        case 7: now = sample.at_ms - 1; break;
+        case 8: now = sample.at_ms + 4501; break;
+        }
+        assert(mp_battery_policy_update(&policy, &sample, now, 5) == 0);
+        assert(!policy.low && !policy.warned);
+    }
+    struct mp_battery_policy policy = {0};
+    assert(mp_battery_policy_update(&policy, &valid, valid.at_ms + 4500, 5) ==
+        MP_BATTERY_WARN);
+}
+
+static void continuity_and_charging(void)
+{
+    struct mp_battery_policy policy = {0};
+    assert(feed(&policy, 20000, 52, 3300000) == MP_BATTERY_WARN);
+    for (unsigned i = 0; i < 10; ++i)
+        assert(feed(&policy, 20000, 52, 3300000) == 0);
+    assert(feed(&policy, 22000, 52, 3300000) == 0);
+    assert(feed(&policy, 28000, 52, 3300000) == 0); /* Missing samples reset. */
+    assert(policy.low_since_ms == 28000);
+    assert(feed(&policy, 27000, 52, 3300000) == 0); /* Reversed clock resets. */
+    assert(policy.low_since_ms == 27000);
+    const int states[] = {MP_BATTERY_CHARGING, MP_BATTERY_FULL};
+    for (unsigned i = 0; i < sizeof states / sizeof *states; ++i) {
+        struct mp_battery_sample sample = {
+            .reading = {3, states[i]}, .online = 1, .voltage_uv = 3300000,
+            .minimum_uv = 3400000, .at_ms = 29000 + i * 4000,
+        };
+        assert(mp_battery_policy_update(&policy, &sample, sample.at_ms, 5) == 0);
+        assert(!policy.low && !policy.warned);
+        assert(feed(&policy, sample.at_ms + 2000, 3, 3300000) == MP_BATTERY_WARN);
+    }
+}
+
+static void configured_thresholds(void)
+{
+    const int thresholds[] = {5, 10, 15, 20};
+    for (unsigned i = 0; i < 4; ++i) {
+        int limit = thresholds[i];
+        for (int level = 0; level <= 100; ++level) {
+            struct mp_battery_policy policy = {0};
+            struct mp_battery_sample sample = {
+                .reading = {level, MP_BATTERY_DISCHARGING}, .online = 0,
+                .voltage_uv = 3800000, .minimum_uv = 3400000, .at_ms = 20000,
+            };
+            assert(mp_battery_policy_update(&policy, &sample, sample.at_ms, limit) ==
+                (level <= limit ? MP_BATTERY_WARN : 0));
+            sample.at_ms += 2000;
+            assert(!mp_battery_policy_update(&policy, &sample, sample.at_ms, limit));
+            assert(!policy.low); /* Percentage alone cannot shut down. */
+            sample.reading.state = MP_BATTERY_CHARGING; sample.online = 1;
+            assert(!mp_battery_policy_update(&policy, &sample, sample.at_ms, limit));
+            assert(!policy.warned && !policy.low);
+        }
+        /* Every selected percentage retains boot-voltage filtering and cutoff. */
+        struct mp_battery_policy policy = {0};
+        for (uint64_t at = 300; at <= 8300; at += 2000) {
+            struct mp_battery_sample sample = {
+                .reading = {52, MP_BATTERY_DISCHARGING}, .online = 0,
+                .voltage_uv = 3300000, .minimum_uv = 3400000, .at_ms = at,
+            };
+            assert(mp_battery_policy_update(&policy, &sample, at, limit) ==
+                (at == 8300 ? MP_BATTERY_WARN | MP_BATTERY_SHUTDOWN : 0));
+        }
+    }
+    struct mp_battery_policy policy = {0};
+    struct mp_battery_sample sample = {
+        .reading = {12, MP_BATTERY_DISCHARGING}, .online = 0,
+        .voltage_uv = 3800000, .minimum_uv = 3400000, .at_ms = 20000,
+    };
+    assert(!mp_battery_policy_update(&policy, &sample, 20000, 5));
+    sample.at_ms = 22000;
+    assert(mp_battery_policy_update(&policy, &sample, 22000, 15) == MP_BATTERY_WARN);
+    sample.at_ms = 24000;
+    assert(!mp_battery_policy_update(&policy, &sample, 24000, 15));
+    sample.at_ms = 26000;
+    assert(!mp_battery_policy_update(&policy, &sample, 26000, 10));
+    sample.reading.level = 10; sample.at_ms = 28000;
+    assert(mp_battery_policy_update(&policy, &sample, 28000, 10) == MP_BATTERY_WARN);
+    /* Changing indication must not reset a sustained-low-voltage timer. */
+    policy = (struct mp_battery_policy){0}; sample.reading.level = 52; sample.voltage_uv = 3300000;
+    for (uint64_t at = 20000; at <= 28000; at += 2000) {
+        sample.at_ms = at;
+        unsigned action = mp_battery_policy_update(&policy, &sample, at, at < 24000 ? 5 : 20);
+        assert(!!(action & MP_BATTERY_SHUTDOWN) == (at == 28000));
+    }
+}
+
+int main(void)
+{
+    configured_thresholds();
+    startup_transient();
+    low_capacity();
+    critical_voltage();
+    startup_boundary();
+    invalid_samples();
+    continuity_and_charging();
+    puts("Battery policy: boot transient, configurable inclusive capacity warnings, unchanged eight-second cutoff, voltage boundary, freshness, continuity and charging passed.");
+    return 0;
+}

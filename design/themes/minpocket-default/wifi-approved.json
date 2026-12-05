@@ -1,0 +1,30 @@
+{
+  "status": "Owner approved revised #10 as the default Wi-Fi icon",
+  "concept": 10,
+  "width_px": 47,
+  "height_px": 30,
+  "body_height_px": 27,
+  "lower_shadow_rows": 3,
+  "geometry": "Three rounded arcs, no dot, no corner frame",
+  "palette": "Approved Cyan Edge / Tokyo Night Storm battery palette",
+  "placement": "Eighteen pixels right of battery; top aligned in the theme container",
+  "group": "Container anchored at display top-right; percentage remains left of battery",
+  "group_transition_ms": 800,
+  "pixel_motion": "Cubic ease-out, clipped/translated opaque pixels, no stretching",
+  "signal_thresholds_dbm": [
+    -70,
+    -55
+  ],
+  "hysteresis_dbm": 3,
+  "joining_loop_ms": 2000,
+  "activity_animation": false,
+  "association_transition": "Connecting changes directly to measured signal arcs; no slot exit/entry",
+  "temporary_query_failure": "Keep the existing radio slot; no exit/entry on a service retry",
+  "sample_interval_ms": 1000,
+  "cache_bytes": 42630,
+  "startup": "All monitoring and cache construction after second confirmed refresh",
+  "comparison_screen": "Removed from production launcher",
+  "native_cache_bytes": 29610,
+  "legacy_cache_bytes": 13020,
+  "native_size_decision": "1.5x chosen in temporary picker; final artwork uses native 1x without group scaling"
+}

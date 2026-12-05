@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "id": 0,
+  "screens": {
+    "home": {
+      "focus": "items",
+      "root": {
+        "type": "column",
+        "id": "root",
+        "padding": 10,
+        "gap": 6,
+        "children": [
+          {
+            "type": "text",
+            "id": "title",
+            "text": "Networks",
+            "width": "grow",
+            "height": 40
+          },
+          {
+            "type": "collection",
+            "id": "items",
+            "bind": "items",
+            "columns": 1,
+            "rows": 12,
+            "gap": 4,
+            "scroll": "follow",
+            "fit_rows": true,
+            "on": {
+              "accept": "item.action"
+            },
+            "children": [
+              {
+                "type": "text",
+                "id": "item",
+                "bind": "item.title",
+                "width": "grow",
+                "height": 40,
+                "focus_background": "focus_bg"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "id": "status",
+            "bind": "example.status",
+            "visible": "example.status",
+            "width": "grow",
+            "height": 32,
+            "color": "danger"
+          }
+        ]
+      }
+    }
+  }
+}

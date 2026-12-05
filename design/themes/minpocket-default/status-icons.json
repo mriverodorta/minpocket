@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "status": "Owner selected the 1.5x size study as the new native 1x standard",
+  "body_height_px": 27,
+  "lower_shadow_rows": 3,
+  "vertical_padding_px": 0,
+  "pixel_policy": "Opaque flat palette pixels, no smoothing, no blur, no continuous gradients",
+  "lighting": "Upper-left pixel highlights, lower-right pixel shadows",
+  "palette_reference": "Tokyo Night Storm / approved Cyan Edge battery",
+  "group_gap_px": 18,
+  "associated_text_ink_height_px": 27,
+  "horizontal_policy": "Trim unused horizontal padding; never stretch or reserve a fixed 40px slot",
+  "semantic_policy": "Render truthful state; keep decorative motion separate from reported values",
+  "availability_policy": "Hide data-dependent groups until valid readings; animate entry as a unit",
+  "wifi_selection": "Approved revised #10: three rounded arcs, no dot or frame, native 47x30px",
+  "total_height_px": 30,
+  "height_policy": "Hard 30px native total height including shadow",
+  "width_policy": "Variable width chosen for each symbol; preserve natural proportions"
+}

@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "org.example.organizer",
+  "name": "ROM Organizer",
+  "version": "1.0.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "cli",
+  "icon": "icon.png",
+  "entry": {"path": "launch.sh", "args": [], "cwd": ".", "interpreter": "shell:sh"},
+  "requires": {"base": 1, "shell": 1},
+  "background": false
+}

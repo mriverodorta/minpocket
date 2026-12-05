@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "home-view.h"
+#include "sdk/include/minpocket-document.h"
+#include "brand.h"
+#include "button-prompts-extended.h"
+#include "pixelarticons.h"
 #define MP_NAVIGATION_PIXELS
 #include "navigation-default.h"
 #include <limits.h>
@@ -7,15 +11,33 @@
 #include <stdlib.h>
 #include <ctype.h>
 
+#include "home-theme.inc"
+
+const struct mp_home_card *mp_home_view_selected_game(struct mp_home_state *v)
+{
+ if(!v||v->menu_open||!v->rows||v->row>=v->count)return NULL;
+ unsigned row=v->row,index=v->index[row];
+ if(v->sdk_layout&&v->theme_scene){
+  const char *source=mp_ui_scene_focused_source(v->theme_scene);
+  if(!source||!*source)return NULL;
+  if(!strcmp(source,"library.games")){row=0;index=home_library_game(v,home_library_selection(v));}
+  else if(!strcmp(source,"library.systems")||!strcmp(source,"shell.navigation"))return NULL;
+  else{row=home_source_row(v,source);if(row<v->count)index=v->index[row];}
+ }
+ if(row>=v->count||index>=v->rows[row].count)return NULL;
+ const struct mp_home_card *card=&v->rows[row].cards[index];
+ return card->action==MP_HOME_OPEN_GAME?card:NULL;
+}
+
 static const struct mp_home_card game_cards[]={
 #ifdef MP1_TEST_CATALOG
 #include "tests/preview-cards.h"
 #else
- {"library-empty","No games yet","","Add games to the Games folder on your SD card.",NULL,MP_HOME_OPEN_LIBRARY}
+ {"library-empty","No games yet","","Add games to the Roms folder on your SD card.",NULL,MP_HOME_OPEN_LIBRARY,0}
 #endif
 };
 static const struct mp_home_card console_cards[]={
- {"gba","Game Boy Advance","Nintendo / Handheld","Explore the Game Boy Advance library.",NULL,MP_HOME_OPEN_LIBRARY}
+ {"gba","Game Boy Advance","Nintendo / Handheld","Explore the Game Boy Advance library.",NULL,MP_HOME_OPEN_LIBRARY,0}
 };
 static const struct mp_home_row default_rows[]={
  {"games","Games",game_cards,sizeof game_cards/sizeof game_cards[0]},{"consoles",MP_HOME_SECONDARY_TITLE,console_cards,1}
@@ -27,6 +49,11 @@ static void reset_captions(struct mp_home_state *v)
 {
  memset(v->captions,0,sizeof v->captions);
  v->captions[0]=(struct mp_home_caption_motion){.used=1,.row=0,.index=0,.opacity=0,.motion=motion(0)};
+}
+void mp_home_view_style_changed(struct mp_home_state *v)
+{
+ if(!v->startup_hold)v->startup_frame=NULL;
+ v->startup_geometry=0;v->startup_background=NULL;memset(v->captions,0,sizeof v->captions);v->captions[0]=(struct mp_home_caption_motion){.used=1,.row=v->row,.index=v->index[v->row],.opacity=0,.motion=motion(0)};v->generation++;
 }
 unsigned mp_home_caption_opacity(const struct mp_home_state *v,unsigned row,unsigned index)
 {
@@ -52,10 +79,10 @@ static void caption_to(struct mp_home_state *v,unsigned row,unsigned index,int o
  mp_ui_motion_to(&slot->motion,opacity,duration,clock);
 }
 unsigned mp_home_description_wrap_width(const struct mp_home_layout *l,unsigned viewport_width)
-{return viewport_width>l->rail_width?(viewport_width-l->rail_width)*l->description_width_percent/100:0;}
+{return viewport_width>l->rail_width+l->inset?(viewport_width-l->rail_width-l->inset)*l->description_width_percent/100:0;}
 void mp_home_view_init(struct mp_home_state *v)
 {
- memset(v,0,sizeof *v);v->rows=default_rows;v->count=2;const struct mp_home_layout *l=&mp_home_layout_default;
+ memset(v,0,sizeof *v);v->video.fd=-1;v->video.dmabuf.fd=-1;v->rows=default_rows;v->count=2;const struct mp_home_layout *l=&mp_home_layout_default;
  unsigned sizes[]={l->title_height,l->metadata_height,l->description_height,l->shelf_text_height,l->card_text_height,l->nav_text_height,l->brand_text_height,mp_theme_default.status.text_height,mp_theme_default.status.text_height,l->badge_text_height,0,0,0};
  memcpy(v->font_height,sizes,sizeof sizes);
  unsigned margins[]={l->title_margin_bottom,l->metadata_margin_bottom,l->description_margin_bottom,l->shelf_margin_bottom,l->card_margin_bottom,l->nav_margin_bottom,l->brand_margin_bottom,l->battery_margin_bottom,l->clock_margin_bottom,l->badge_margin_bottom,l->info_margin_bottom,l->games_margin_bottom,l->consoles_margin_bottom};
@@ -123,13 +150,14 @@ int mp_home_view_set_rows(struct mp_home_state *v,const struct mp_home_row *rows
 {
  if(!rows||!count||count>MP_HOME_ROWS)return -1;
  for(unsigned i=0;i<count;i++)if(!rows[i].cards||!rows[i].count||!rows[i].id||!rows[i].title)return -1;
- v->rows=rows;v->count=count;v->row=0;v->startup_geometry=0;reset_captions(v);
+ v->rows=rows;v->count=count;v->row=0;if(!v->startup_hold)v->startup_frame=NULL;v->startup_geometry=0;reset_captions(v);
  for(unsigned i=0;i<count;i++){v->index[i]=v->previous[i]=0;v->horizontal[i]=motion(0);v->horizontal_px[i]=0;v->focus[i]=motion(i?0:1000);v->focus_px[i]=i?0:1000;}
  v->vertical=motion(0);v->vertical_px=0;++v->generation;return 0;
 }
 struct geometry {
  struct mp_ui_rect main,context,context_paint,shelves,title,metadata,description;
  struct mp_home_text_layout title_text,description_text;
+ char metadata_text[MP_HOME_TEXT_BYTES];
  unsigned card_width,card_height,row_offset[MP_HOME_ROWS],row_top[MP_HOME_ROWS],row_height[MP_HOME_ROWS],heading[MP_HOME_ROWS],heading_ink[MP_HOME_ROWS],heading_y[MP_HOME_ROWS];
 };
 static enum mp_home_item_role row_role(const struct mp_home_state *v,unsigned row)
@@ -138,9 +166,10 @@ static unsigned text_box_height(const char *text,unsigned height)
 {return text&&*text?mp_font_line_height_px(height):0;}
 static struct geometry geometry(const struct mp_home_state *v,const struct mp_home_layout *l,unsigned width,unsigned height)
 {
- struct geometry g={0};struct mp_ui_rect root={0,0,width,height},cols[2];
+ struct geometry g={0};struct mp_ui_rect root={0,0,width,height},cols[2]={{0}};
  struct mp_flex_item columns[]={{.basis=l->rail_width,.min=l->rail_width,.max=l->rail_width},{.grow=1,.shrink=1}};
- (void)mp_flex_arrange(root,MP_HORIZONTAL,0,columns,2,cols);
+ if(v->sdk_layout){mp_ui_layout_item items[]={{l->rail_width,0,0},{0,1,0}};mp_ui_bounds result[2];if(mp_ui_layout_arrange((mp_ui_bounds){0,0,(int)width,(int)height},MP_UI_LAYOUT_ROW,0,MP_UI_LAYOUT_START,MP_UI_LAYOUT_START,MP_UI_LAYOUT_NEAREST,items,2,result))return g;for(unsigned i=0;i<2;i++)cols[i]=(struct mp_ui_rect){result[i].x,result[i].y,(unsigned)result[i].width,(unsigned)result[i].height};}
+ else if(mp_flex_arrange(root,MP_HORIZONTAL,0,columns,2,cols))return g;
  unsigned battery=v->margin_top[MP_HOME_FONT_BATTERY]+v->margin_bottom[MP_HOME_FONT_BATTERY];
  unsigned clock=v->margin_top[MP_HOME_FONT_CLOCK]+v->margin_bottom[MP_HOME_FONT_CLOCK];
  unsigned header=battery>clock?battery:clock;
@@ -148,13 +177,16 @@ static struct geometry geometry(const struct mp_home_state *v,const struct mp_ho
  unsigned original=l->battery_margin_bottom>l->clock_margin_bottom?l->battery_margin_bottom:l->clock_margin_bottom;
  unsigned base=l->top>original?l->top-original:0;
  unsigned inset=cap(l->inset,cols[1].width/4),top=cap(base+header,height);
- g.main=(struct mp_ui_rect){cols[1].x+(int)inset,(int)top,cols[1].width-2*inset,height>top+inset?height-top-inset:0};
+ unsigned main_width=cols[1].width-inset;
+ unsigned drawer=cap(v->drawer_px>0?(unsigned)v->drawer_px:0,main_width);
+ g.main=(struct mp_ui_rect){cols[1].x+(int)inset,(int)top,main_width-drawer,height>top?height-top:0};
  const struct mp_home_card *card=&v->rows[v->row].cards[v->index[v->row]];
- unsigned tw=cap(mp_home_title_wrap_width(l,width),g.main.width),mw=g.main.width*l->info_width_percent/100;
- unsigned dw=cap(mp_home_description_wrap_width(l,width),g.main.width);
+ unsigned tw=cap(mp_home_title_wrap_width(l,width),g.main.width);
+ unsigned mw=cap((cols[1].width-drawer)*l->info_width_percent/100,g.main.width);
+ unsigned dw=g.main.width*l->description_width_percent/100;
  struct mp_home_text_layout text;int y=g.main.y+(int)v->margin_top[MP_HOME_LAYOUT_INFO];
  g.context=(struct mp_ui_rect){g.main.x,y,g.main.width,0};
- char title[MP_HOME_TEXT_BYTES];mp_home_caption_text(card->title,title,sizeof title);
+ char title[MP_HOME_TEXT_BYTES];mp_home_card_caption(card,title,sizeof title);
  y+=(int)v->margin_top[MP_HOME_FONT_TITLE];mp_home_text_wrap(title,tw,v->font_height[MP_HOME_FONT_TITLE],2,MP_HOME_TEXT_ELLIPSIS,&g.title_text);
  /* MT positions the final visible title line. Extra lines extend upward, so
   * changing line count does not add another line to the downstream stack.
@@ -163,10 +195,17 @@ static struct geometry geometry(const struct mp_home_state *v,const struct mp_ho
  g.title=(struct mp_ui_rect){g.main.x,y,tw,g.title_text.box_height};
  int title_paint_top=g.title.y+g.title_text.ink_top;
  y+=(int)(g.title.height+v->margin_bottom[MP_HOME_FONT_TITLE]);
- y+=(int)v->margin_top[MP_HOME_FONT_META];mp_home_text_wrap(card->metadata,mw,v->font_height[MP_HOME_FONT_META],2,0,&text);
+ y+=(int)v->margin_top[MP_HOME_FONT_META];mp_home_text_wrap(card->metadata,mw,v->font_height[MP_HOME_FONT_META],1,MP_HOME_TEXT_ELLIPSIS,&text);
+ if(text.count)memcpy(g.metadata_text,text.lines[0],sizeof g.metadata_text);
  g.metadata=(struct mp_ui_rect){g.main.x,y,mw,text.box_height};y+=(int)(text.box_height+v->margin_bottom[MP_HOME_FONT_META]);
  y+=(int)v->margin_top[MP_HOME_FONT_DESCRIPTION];mp_home_text_wrap(card->description,dw,v->font_height[MP_HOME_FONT_DESCRIPTION],l->description_lines,1,&g.description_text);
  g.description=(struct mp_ui_rect){g.main.x,y,dw,g.description_text.box_height};y+=(int)(g.description.height+v->margin_bottom[MP_HOME_FONT_DESCRIPTION]);
+ if(v->sdk_layout){
+  unsigned anchor=l->title_anchor_last_line?mp_home_text_last_line_offset(&g.title_text,v->font_height[MP_HOME_FONT_TITLE]):0;
+  unsigned sizes[]={v->margin_top[MP_HOME_FONT_TITLE],g.title.height,v->margin_bottom[MP_HOME_FONT_TITLE],v->margin_top[MP_HOME_FONT_META],g.metadata.height,v->margin_bottom[MP_HOME_FONT_META],v->margin_top[MP_HOME_FONT_DESCRIPTION],g.description.height,v->margin_bottom[MP_HOME_FONT_DESCRIPTION]};
+  mp_ui_layout_item nodes[9];mp_ui_bounds boxes[9];unsigned total=0;for(unsigned i=0;i<9;i++){nodes[i]=(mp_ui_layout_item){sizes[i],0,0};total+=sizes[i];}
+  if(!mp_ui_layout_arrange((mp_ui_bounds){g.main.x,g.context.y-(int)anchor,(int)g.main.width,(int)total},MP_UI_LAYOUT_COLUMN,0,MP_UI_LAYOUT_START,MP_UI_LAYOUT_START,MP_UI_LAYOUT_NEAREST,nodes,9,boxes)){g.title.y=boxes[1].y;g.metadata.y=boxes[4].y;g.description.y=boxes[7].y;y=g.context.y-(int)anchor+(int)total;title_paint_top=g.title.y+g.title_text.ink_top;}
+ }
  g.context.height=(unsigned)(y-g.context.y);
  /* Paint overflow includes accents and the upward-anchored title, without
   * changing the parent's layout box or its downstream flex position. */
@@ -205,7 +244,23 @@ static struct geometry geometry(const struct mp_home_state *v,const struct mp_ho
 }
 int mp_home_view_tick(struct mp_home_state *v,const struct mp_home_layout *l,unsigned width,unsigned height,uint64_t now,int animate)
 {
- struct mp_ui_clock clock;mp_ui_clock_begin(&clock,now,animate);int changed=0;
+ v->theme_now=now;int scene_changed=0;
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ if(v->sdk_layout&&v->theme_scene&&mp_ui_scene_tick(v->theme_scene,now,animate))scene_changed=1;
+ if(v->sdk_layout&&v->theme_scene&&mp_ui_scene_sync(v->theme_scene,now)>0){if(!v->startup_hold)v->startup_frame=NULL;++v->generation;scene_changed=1;}
+#endif
+
+ /* An authored scene owns its geometry and motion. Do not also wrap every
+  * native shelf title and description on each scene frame. Keep the native
+  * path intact until a complete scene revision is available. */
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ if(v->sdk_layout&&v->theme_scene&&mp_ui_scene_revision(v->theme_scene)){
+  v->viewport_width=width;v->viewport_height=height;v->next_ms=UINT64_MAX;
+  if(scene_changed)++v->generation;
+  return scene_changed;
+ }
+#endif
+ struct mp_ui_clock clock;mp_ui_clock_begin(&clock,now,animate);int changed=scene_changed;
  struct geometry g=geometry(v,l,width,height);v->viewport_width=width;v->viewport_height=height;
  int vertical=(int)(g.row_offset[v->row]);if(v->vertical.target!=vertical)mp_ui_motion_to(&v->vertical,vertical,l->animation_ms,&clock);
  struct mp_ui_motion *motions[2+MP_HOME_ROWS*2]={&v->drawer,&v->vertical};int *values[2+MP_HOME_ROWS*2]={&v->drawer_px,&v->vertical_px};
@@ -232,9 +287,23 @@ int mp_home_view_tick(struct mp_home_state *v,const struct mp_home_layout *l,uns
  v->next_ms=clock.next_ms;if(changed)++v->generation;return changed;
 }
 unsigned mp_home_view_wait(const struct mp_home_state *v,uint64_t now)
-{if(v->next_ms==UINT64_MAX)return UINT_MAX;uint64_t wait=v->next_ms>now?v->next_ms-now:0;return wait>UINT_MAX?UINT_MAX:(unsigned)wait;}
+{unsigned scene=UINT_MAX;
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ scene=mp_ui_scene_wait(v->theme_scene,now);
+#endif
+ if(v->next_ms==UINT64_MAX)return scene;
+ uint64_t wait=v->next_ms>now?v->next_ms-now:0;return wait<scene?(unsigned)wait:scene;}
 enum mp_home_action mp_home_view_key(struct mp_home_state *v,const struct mp_home_layout *l,enum mp_home_key key,uint64_t now)
 {
+ if(v->startup_hold)return MP_HOME_NONE;
+ v->startup_hold=0;v->startup_frame=NULL;
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ /* Input can wake a long poll. Sample its timestamp before arming motion,
+  * rather than starting at the previous idle frame's time. */
+ v->theme_now=now;
+ if(v->sdk_layout&&v->theme_scene)mp_ui_scene_tick(v->theme_scene,now,1);
+ enum mp_home_action themed_action;if(v->sdk_layout&&home_theme_key(v,key,&themed_action))return themed_action;
+#endif
  struct mp_ui_clock clock;mp_ui_clock_begin(&clock,now,1);unsigned old_row=v->row,old=v->index[v->row];
  if(v->menu_open){
   if(key==MP_HOME_UP&&v->menu)v->menu--;
@@ -252,16 +321,16 @@ enum mp_home_action mp_home_view_key(struct mp_home_state *v,const struct mp_hom
  else if(key==MP_HOME_DOWN&&v->row+1<v->count)v->row++;
  else if(key==MP_HOME_SELECT)return v->rows[v->row].cards[v->index[v->row]].action;
  if(v->row!=old_row||v->index[v->row]!=old){
-  caption_to(v,old_row,old,1000,l->animation_ms,&clock);
-  caption_to(v,v->row,v->index[v->row],0,l->animation_ms,&clock);
+  caption_to(v,old_row,old,1000,v->artwork_instant?0:l->animation_ms,&clock);
+  caption_to(v,v->row,v->index[v->row],0,v->artwork_instant?0:l->animation_ms,&clock);
  }
  if(v->index[v->row]!=old&&(key==MP_HOME_LEFT||key==MP_HOME_RIGHT)){
-  v->previous[v->row]=old;v->focus[v->row]=motion(0);mp_ui_motion_to(&v->focus[v->row],1000,l->animation_ms,&clock);
+  v->previous[v->row]=old;v->focus[v->row]=motion(0);mp_ui_motion_to(&v->focus[v->row],1000,v->artwork_instant?0:l->animation_ms,&clock);
  }
  for(unsigned row=0;row<v->count;row++){
   if(old_row!=v->row || v->menu_open)v->previous[row]=v->index[row];
   int target=row==v->row&&!v->menu_open?1000:0;
-  mp_ui_motion_to(&v->focus[row],target,l->animation_ms,&clock);
+  mp_ui_motion_to(&v->focus[row],target,v->artwork_instant?0:l->animation_ms,&clock);
  }
  struct geometry g=geometry(v,l,v->viewport_width?v->viewport_width:960,v->viewport_height?v->viewport_height:720);
  mp_ui_motion_to(&v->vertical,(int)(g.row_offset[v->row]),l->animation_ms,&clock);
@@ -270,94 +339,17 @@ enum mp_home_action mp_home_view_key(struct mp_home_state *v,const struct mp_hom
  mp_ui_motion_to(&v->horizontal[v->row],(int)(start*(g.card_width+l->card_gap)),l->animation_ms,&clock);
  ++v->generation;return MP_HOME_NONE;
 }
+enum mp_home_action mp_home_view_shortcut(struct mp_home_state *v,const struct mp_home_layout *l,unsigned item,uint64_t now)
+{
+ if(item>=MP_NAV_COUNT)return MP_HOME_NONE;
+ if(v->menu_open)(void)mp_home_view_key(v,l,MP_HOME_BACK,now);
+ return mp_navigation[item].action;
+}
 struct painting {struct mp_home_state *v;const struct mp_theme *theme;const struct mp_home_layout *layout;struct geometry g;};
-static size_t utf8_step(const char *s)
-{
- size_t n=1;while(n<4&&s[n]&&((unsigned char)s[n]&0xc0)==0x80)++n;return n;
-}
-static size_t trim_right(char *s)
-{size_t n=strlen(s);while(n&&isspace((unsigned char)s[n-1]))s[--n]=0;return n;}
-static size_t sentence_boundary(const char *line)
-{
- size_t result=0;
- for(size_t i=0;line[i];i++){
-  if(line[i]!='.'&&line[i]!='!'&&line[i]!='?')continue;
-  if(line[i]=='.'){
-   if((i&&line[i-1]=='.')||line[i+1]=='.')continue;
-   size_t start=i;while(start&&(isalnum((unsigned char)line[start-1])||line[start-1]=='.'))--start;
-   size_t n=i-start;char word[16]={0};
-   if(n==1&&isupper((unsigned char)line[start]))continue;
-   if(n<sizeof word){
-    for(size_t k=0;k<n;k++)word[k]=(char)tolower((unsigned char)line[start+k]);
-    const char *abbreviations[]={"mr","mrs","ms","dr","prof","st","vs","etc","e.g","i.e","no","vol","co"};
-    int abbreviated=0;for(unsigned k=0;k<sizeof abbreviations/sizeof abbreviations[0];k++)if(!strcmp(word,abbreviations[k]))abbreviated=1;
-    if(abbreviated)continue;
-   }
-  }
-  size_t end=i+1;
-  while(line[end]=='\"'||line[end]=='\''||line[end]==')'||line[end]==']')++end;
-  if(!strncmp(line+end,"”",3)||!strncmp(line+end,"’",3))end+=3;
-  if(!line[end]||isspace((unsigned char)line[end]))result=end;
- }
- return result;
-}
-void mp_home_text_wrap(const char *source,unsigned width,unsigned height,unsigned max_lines,int truncate,struct mp_home_text_layout *layout)
-{
- memset(layout,0,sizeof *layout);
- if(!source||!height||height>112||!width)return;
- if(max_lines>MP_HOME_TEXT_LINES)max_lines=MP_HOME_TEXT_LINES;
- unsigned advance=(MP_FONT_ADVANCE*height+3)/MP_FONT_CAP_HEIGHT;
- const char *cursor=source;
- while(*cursor&&layout->count<max_lines){
-  while(*cursor==' '||*cursor=='\t')++cursor;
-  if(!*cursor)break;
-  unsigned n=0,take=0,space=0,pen=0,extent=0;
-  while(cursor[n]&&cursor[n]!='\n'&&n<MP_HOME_TEXT_BYTES-5){
-   size_t length=utf8_step(cursor+n);unsigned end=n+(unsigned)length;if(end>=MP_HOME_TEXT_BYTES)break;
-   char glyph[5];memcpy(glyph,cursor+n,length);glyph[length]=0;
-   unsigned candidate=pen+mp_font_width_px(glyph,height);if(candidate<extent)candidate=extent;
-   if(candidate>width)break;
-   if(cursor[n]==' '||cursor[n]=='\t')space=n;
-   take=end;n=end;extent=candidate;pen+=advance;
-  }
-  if(!take)break;
-  if(cursor[take]&&cursor[take]!='\n'&&!isspace((unsigned char)cursor[take])&&space)take=space;
-  char *line=layout->lines[layout->count++];memcpy(line,cursor,take);line[take]=0;trim_right(line);
-  cursor+=take;if(*cursor=='\n'||*cursor==' '||*cursor=='\t')++cursor;
- }
- while(isspace((unsigned char)*cursor))++cursor;
- layout->truncated=!!*cursor;
- if(truncate&&layout->truncated&&layout->count){
-  char *last=layout->lines[layout->count-1];size_t boundary=truncate==MP_HOME_TEXT_SENTENCE_ELLIPSIS?sentence_boundary(last):0;
-  if(boundary){last[boundary]=0;layout->sentence_end=1;}
-  else {
-   size_t n=trim_right(last);char marked[MP_HOME_TEXT_BYTES];
-   for(;;){
-    if(n+4<=sizeof marked){memcpy(marked,last,n);memcpy(marked+n,"...",4);if(mp_font_width_px(marked,height)<=width){memcpy(last,marked,n+4);break;}}
-    if(!n){last[0]=0;break;}
-    size_t word=n;while(word&&!isspace((unsigned char)last[word-1]))--word;
-    if(word){n=word;while(n&&isspace((unsigned char)last[n-1]))--n;}
-    else {--n;while(n&&((unsigned char)last[n]&0xc0)==0x80)--n;}
-    last[n]=0;
-   }
-  }
- }
- if(layout->count){
-  int first=0,last=0,found=0;unsigned pitch=mp_font_line_height_px(height);
-  for(unsigned i=0;i<layout->count;i++){
-   int top,bottom;mp_font_ink_bounds_px(layout->lines[i],height,&top,&bottom);
-   if(bottom<=top)continue;
-   top+=(int)(i*pitch);bottom+=(int)(i*pitch);
-   if(!found||top<first)first=top;
-   if(!found||bottom>last)last=bottom;
-   found=1;
-  }
-  layout->ink_top=first;layout->ink_height=(unsigned)(last-first);
-  layout->line_height=pitch;layout->height=layout->box_height=layout->count*pitch;
- }
-}
-unsigned mp_home_text_last_line_offset(const struct mp_home_text_layout *layout,unsigned height)
-{return layout&&layout->count?(layout->count-1)*mp_font_line_height_px(height):0;}
+void mp_home_text_wrap(const char *source,unsigned width,unsigned height,unsigned max_lines,int truncate,struct mp_text_layout *layout)
+{mp_text_wrap(source,width,height,max_lines,truncate,layout);}
+unsigned mp_home_text_last_line_offset(const struct mp_text_layout *layout,unsigned height)
+{return mp_text_last_line_offset(layout,height);}
 static unsigned wrapped_alpha(const struct mp_paint *p,int x,int y,unsigned width,unsigned height,const char *source,uint32_t color,unsigned max_lines,unsigned alpha)
 {
  struct mp_home_text_layout layout;mp_home_text_wrap(source,width,height,max_lines,0,&layout);
@@ -398,6 +390,15 @@ void mp_home_caption_text(const char *title,char *output,size_t size)
  }
  output[used]=0;
 }
+void mp_home_card_caption(const struct mp_home_card *card,char *output,size_t size)
+{
+ if(!size)return;
+ if(!card->title_from_file){mp_home_caption_text(card->title,output,size);return;}
+ const char *title=card->title;while(isspace((unsigned char)*title))++title;
+ size_t length=strlen(title);while(length&&isspace((unsigned char)title[length-1]))--length;
+ if(length>=size){length=size-1;while(length&&((unsigned char)title[length]&0xc0)==0x80)--length;}
+ memcpy(output,title,length);output[length]=0;
+}
 static const struct mp_home_card *selected(struct painting *c)
 {return &c->v->rows[c->v->row].cards[c->v->index[c->v->row]];}
 static void background(const struct mp_paint *p,void *ctx)
@@ -410,11 +411,12 @@ static void background(const struct mp_paint *p,void *ctx)
   * only when no other painter can read the background before artwork runs.
   * Equal layers are safe: artwork registers immediately after background. */
  unsigned layer=l->artwork_layer;
- int covered=(selected(c)->art||(c->v->startup_background&&!strcmp(selected(c)->id,c->v->startup_id)))&&w&&h&&h<=2160&&layer>=l->background_layer&&
+ /* Card prefetch can finish before the corresponding background is loaded. */
+ int covered=(mp_game_background(selected(c)->art)||(c->v->startup_background&&!strcmp(selected(c)->id,c->v->startup_id)))&&w&&h&&h<=2160&&layer>=l->background_layer&&
      layer<=l->details_layer&&layer<=l->shelves_layer&&layer<=l->focus_layer&&
      layer<=l->navigation_layer&&layer<=l->status_layer&&
      (!c->v->font_debug||mp_home_item_has_font(c->v->debug_target)||layer<=9);
- int left=(int)width-(int)w+c->v->drawer_px,right=left+(int)w;
+ int left=(int)width-(int)w,right=left+(int)w;
  if(left<0)left=0;
  if(right>(int)width)right=(int)width;
  if(!covered||right<=left){mp_paint_fill(p,(struct mp_ui_rect){0,0,width,height},color);return;}
@@ -427,8 +429,8 @@ static struct mp_asset_spec background_spec(const struct mp_game_art *art,const 
 {return (struct mp_asset_spec){art,mp_game_art_identity(art),MP_ASSET_CURVED_BACKGROUND,width,height,theme->status.box.background,l->mask_clear_left_percent,l->mask_vertical_inset_percent,l->mask_text_shade_percent};}
 static struct mp_asset_spec card_spec(const struct mp_game_art *art,unsigned width,unsigned height)
 {
- unsigned w=width,h=(unsigned)((uint64_t)w*art->height/art->width);
- if(h>height){h=height;w=(unsigned)((uint64_t)h*art->width/art->height);}
+ unsigned w=width,h=(unsigned)((((uint64_t)w*art->height)+art->width-1)/art->width);
+ if(h<height){h=height;w=(unsigned)((((uint64_t)h*art->width)+art->height-1)/art->height);}
  return (struct mp_asset_spec){art,mp_game_art_identity(art),MP_ASSET_CARD,w,h,0,0,0,0};
 }
 static void paint_asset(const struct mp_paint *p,const struct mp_asset_lease *lease,int left,int top)
@@ -445,6 +447,17 @@ static void paint_asset(const struct mp_paint *p,const struct mp_asset_lease *le
   else for(int y=y0;y<y1;y++){*dst=*src++;dst+=p->surface.y_stride;}
  }
 }
+static void paint_startup(const struct mp_home_state *v,const struct mp_paint *paint)
+{
+ const struct mp_font_surface *s=&paint->surface;
+ if(!v->startup_native){struct mp_asset_lease frame={NULL,0,v->startup_frame,960,720};paint_asset(paint,&frame,0,0);return;}
+ if(s->x_stride==-720&&s->y_stride==1){memcpy(s->pixels-959*720,v->startup_frame,960*720*4);return;}
+ for(unsigned x=0;x<960;x++){
+  uint32_t *dst=s->pixels+(ptrdiff_t)x*s->x_stride;const uint32_t *src=v->startup_frame+(959-x)*720;
+  if(s->y_stride==1)memcpy(dst,src,720*4);
+  else for(unsigned y=0;y<720;y++)dst[(ptrdiff_t)y*s->y_stride]=src[y];
+ }
+}
 static int cache_matches(const struct mp_home_state *v,const struct mp_theme *theme,const struct mp_home_layout *l,const struct mp_game_art *art,unsigned w,unsigned h)
 {
  return v->art_cache&&v->art_cached_art==art&&v->art_cache_width==w&&v->art_cache_height==h&&
@@ -455,7 +468,7 @@ static void artwork(const struct mp_paint *p,void *ctx)
 {
  struct painting *c=ctx;struct mp_home_state *v=c->v;const struct mp_game_art *art=mp_game_background(selected(c)->art);
  unsigned w=mp_home_artwork_width(c->layout,v->viewport_width),h=v->viewport_height*c->layout->artwork_height_percent/100;if(!w||!h)return;
- int left=(int)v->viewport_width-(int)w+v->drawer_px;
+ int left=(int)v->viewport_width-(int)w;
  struct mp_asset_spec spec=background_spec(art,c->theme,c->layout,w,h);struct mp_asset_lease lease;
  if(art&&v->assets&&mp_asset_cache_acquire(v->assets,&spec,&lease)){paint_asset(p,&lease,left,0);mp_asset_cache_release(&lease);return;}
  if(v->startup_background&&!strcmp(selected(c)->id,v->startup_id)){
@@ -482,12 +495,26 @@ int mp_home_assets_start(struct mp_home_state *v,const char *root,int (*prepare_
 }
 int mp_home_view_prepare_cache(struct mp_home_state *v,const struct mp_theme *theme,const struct mp_home_layout *l)
 {
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ /* The shared scene cache prepares authored assets. Native shelf variants
+  * cannot be displayed by this scene and only compete for CPU and memory. */
+ if(v->sdk_layout&&v->theme_scene&&mp_ui_scene_revision(v->theme_scene))return 0;
+#endif
  const struct mp_game_art *art=mp_game_background(v->rows[v->row].cards[v->index[v->row]].art);
  unsigned w=mp_home_artwork_width(l,v->viewport_width),h=v->viewport_height*l->artwork_height_percent/100;
  if(v->assets){
   if(art){struct mp_asset_spec spec=background_spec(art,theme,l,w,h);(void)mp_asset_cache_request(v->assets,&spec);}
   struct geometry g=geometry(v,l,v->viewport_width,v->viewport_height);
+  /* Re-request only the visible working set. Walking the entire loaded
+   * catalog on each completion can exceed the cache's slot limit, evict the
+   * images just loaded, and keep both the worker and UI awake indefinitely. */
   for(unsigned row=0;row<v->count;row++)for(unsigned i=0;i<v->rows[row].count;i++){
+   unsigned extra_w=g.card_width*(l->focus_percent-100)/100;
+   unsigned extra_h=g.card_height*(l->focus_percent-100)/100;
+   int left=g.shelves.x+v->drawer_px+(int)(i*(g.card_width+l->card_gap))-v->horizontal_px[row]-(int)extra_w/2;
+   int top=g.shelves.y+(int)g.row_top[row]-v->vertical_px+(int)g.heading[row]-(int)extra_h/2;
+   if(left>=(int)v->viewport_width||left+(int)(g.card_width+extra_w)<=(int)l->rail_width||
+      top>=(int)v->viewport_height||top+(int)(g.card_height+extra_h)<=g.shelves.y-12)continue;
    const struct mp_game_art *source=v->rows[row].cards[i].art;if(!source)continue;
    for(unsigned focus=0;focus<2;focus++){
     unsigned cw=g.card_width,ch=g.card_height;
@@ -505,7 +532,7 @@ int mp_home_view_prepare_cache(struct mp_home_state *v,const struct mp_theme *th
  uint32_t *pixels=malloc((size_t)w*h*sizeof *pixels);if(!pixels)return -1;
  struct mp_paint paint={.surface={pixels,w,h,(int)h,1},.x=(int)v->viewport_width-(int)w,.y=0};
  struct painting c={.v=v,.theme=theme,.layout=l};
- int drawer=v->drawer_px;v->drawer_px=0;artwork(&paint,&c);v->drawer_px=drawer;
+ artwork(&paint,&c);
  free(v->art_cache);v->art_cache=pixels;v->art_cache_width=w;v->art_cache_height=h;v->art_cached_art=art;
  v->art_cache_background=theme->status.box.background;v->cached_fade_left=l->mask_clear_left_percent;
  v->cached_fade_bottom=l->mask_vertical_inset_percent;v->cached_top_contrast=l->mask_text_shade_percent;
@@ -559,11 +586,14 @@ static uint32_t font_color(const struct painting *c,enum mp_home_item_role role,
 {return c->v->font_debug&&c->v->debug_target==role?MP_FONT_DEBUG_RED:normal;}
 static void details(const struct mp_paint *p,void *ctx)
 {
- struct painting *c=ctx;const struct mp_home_card *card=selected(c);
+ struct painting *c=ctx;
  unsigned title_height=c->v->font_height[MP_HOME_FONT_TITLE];
  for(unsigned i=0;i<c->g.title_text.count;i++)
   mp_font_draw_px(&p->surface,c->g.title.x+c->v->drawer_px-p->x,c->g.title.y-p->y+(int)(i*c->g.title_text.line_height),title_height,c->g.title_text.lines[i],font_color(c,MP_HOME_FONT_TITLE,c->theme->colors.status_text));
- (void)wrapped_px(p,c->g.metadata.x+c->v->drawer_px,c->g.metadata.y,c->g.metadata.width,c->v->font_height[MP_HOME_FONT_META],card->metadata,font_color(c,MP_HOME_FONT_META,c->theme->status.box.frame.mid),2);
+ if(c->g.metadata_text[0])
+  mp_font_draw_px(&p->surface,c->g.metadata.x+c->v->drawer_px-p->x,c->g.metadata.y-p->y,
+                  c->v->font_height[MP_HOME_FONT_META],c->g.metadata_text,
+                  font_color(c,MP_HOME_FONT_META,c->theme->status.box.frame.mid));
  unsigned height=c->v->font_height[MP_HOME_FONT_DESCRIPTION];
  for(unsigned i=0;i<c->g.description_text.count;i++)
   mp_font_draw_px(&p->surface,c->g.description.x+c->v->drawer_px-p->x,c->g.description.y-p->y+(int)(i*c->g.description_text.line_height),height,c->g.description_text.lines[i],font_color(c,MP_HOME_FONT_DESCRIPTION,c->theme->colors.status_text));
@@ -572,7 +602,7 @@ static void card_caption(const struct mp_paint *p,struct painting *c,const struc
 {
  unsigned opacity=mp_home_caption_opacity(c->v,row,index);if(!opacity)return;
  unsigned padding=cap(c->layout->caption_padding,r.width/4),width=r.width-2*padding;
- char title[256];mp_home_caption_text(card->title,title,sizeof title);
+ char title[256];mp_home_card_caption(card,title,sizeof title);
  unsigned height=c->v->font_height[MP_HOME_FONT_CARD];
  unsigned ink=wrapped_px(NULL,0,0,width,height,title,0,2);
  unsigned top_padding=padding+c->v->margin_top[MP_HOME_FONT_CARD],bottom_padding=padding+c->v->margin_bottom[MP_HOME_FONT_CARD];
@@ -603,15 +633,18 @@ static void card_image_direct(const struct mp_paint *p,struct painting *c,const 
  mp_paint_fill(p,r,f->recess);
  if(card->art){
   const struct mp_game_art *a=card->art;
-  unsigned w=r.width,h=(unsigned)((uint64_t)w*a->height/a->width);
-  if(h>r.height){h=r.height;w=(unsigned)((uint64_t)h*a->width/a->height);}
-  int left=r.x+(int)(r.width-w)/2,top=r.y+(int)(r.height-h)/2;
+  struct mp_asset_spec spec=card_spec(a,r.width,r.height);
+  unsigned w=spec.width,h=spec.height;
+  struct mp_paint art_clip;
+  if(!mp_paint_clip(p,r,&art_clip))return;
+  p=&art_clip;
+  int left=r.x+((int)r.width-(int)w)/2,top=r.y+((int)r.height-(int)h)/2;
   int x0=p->x>left?p->x-left:0,y0=p->y>top?p->y-top:0;
   int x1=p->x+(int)p->surface.width-left,y1=p->y+(int)p->surface.height-top;
   if(x1>(int)w)x1=(int)w;
   if(y1>(int)h)y1=(int)h;
   struct mp_asset_lease lease={0};int prepared=0;
-  if(c->v->assets){struct mp_asset_spec spec=card_spec(a,r.width,r.height);prepared=mp_asset_cache_acquire(c->v->assets,&spec,&lease);}
+  if(c->v->assets)prepared=mp_asset_cache_acquire(c->v->assets,&spec,&lease);
   if(prepared){paint_asset(p,&lease,left,top);mp_asset_cache_release(&lease);}
   else {
   const struct mp_home_scale_map *map=x0<x1&&y0<y1?card_scale_map(c->v,a,w,h):NULL;
@@ -619,7 +652,7 @@ static void card_image_direct(const struct mp_paint *p,struct painting *c,const 
    for(int x=x0;x<x1;x++){
     const uint8_t *source=a->pixels+map->x[x];
     uint32_t *dst=p->surface.pixels+(left+x-p->x)*p->surface.x_stride+(top+y0-p->y)*p->surface.y_stride;
-    for(int y=y0;y<y1;y++){*dst=a->palette[source[map->row[y]]];dst+=p->surface.y_stride;}
+    for(int y=y0;y<y1;y++){*dst=a->palette?a->palette[source[map->row[y]]]:((const uint32_t *)a->pixels)[map->x[x]+map->row[y]];dst+=p->surface.y_stride;}
    }
   } else {
   /* Fixed-size row blocks keep stack use bounded for any image dimensions. */
@@ -632,7 +665,7 @@ static void card_image_direct(const struct mp_paint *p,struct painting *c,const 
     const uint8_t *source=a->pixels+sx;
     uint32_t *dst=p->surface.pixels+(left+x-p->x)*p->surface.x_stride+(top+first-p->y)*p->surface.y_stride;
     for(int y=first;y<end;y++){
-     *dst=a->palette[source[source_row[y-first]]];
+     *dst=a->palette?a->palette[source[source_row[y-first]]]:((const uint32_t *)a->pixels)[sx+source_row[y-first]];
      dst+=p->surface.y_stride;
     }
    }
@@ -657,7 +690,7 @@ static void card_image(const struct mp_paint *p,struct painting *c,const struct 
  }
  struct mp_paint clipped;if(!mp_paint_clip(p,r,&clipped))return;
  unsigned padding=cap(c->layout->caption_padding,r.width/4),width=r.width-2*padding;
- char title[256];mp_home_caption_text(card->title,title,sizeof title);
+ char title[256];mp_home_card_caption(card,title,sizeof title);
  unsigned ink=wrapped_px(NULL,0,0,width,c->v->font_height[MP_HOME_FONT_CARD],title,0,2);
  unsigned strip=cap(ink+2*padding+c->v->margin_top[MP_HOME_FONT_CARD]+c->v->margin_bottom[MP_HOME_FONT_CARD],r.height);
  int split=r.y+(int)(r.height-strip);
@@ -743,30 +776,81 @@ static void focus(const struct mp_paint *p,void *ctx)
   card_image(p,c,&c->v->rows[row].cards[c->v->index[row]],r,row,c->v->index[row]);
  }
 }
+static void navigation_rows(const struct mp_paint *p,const struct mp_home_state *v,
+                            const struct mp_theme *theme,const struct mp_home_layout *layout,
+                            unsigned width,int overlay)
+{
+ const struct mp_pixel_frame *f=&theme->status.box.frame;
+ unsigned row_height=MP_PIXELARTICON_PREVIEW_SIZE;
+ for(unsigned i=0;i<MP_NAV_COUNT;i++){
+  unsigned used=text_box_height(mp_navigation[i].name,v->font_height[MP_HOME_FONT_NAV])+2;
+  if(used>row_height)row_height=used;
+ }
+ unsigned height=v->viewport_height?v->viewport_height:p->surface.height;
+ unsigned available=height>layout->nav_bottom?height-layout->nav_bottom:0;
+ unsigned pitch=v->margin_top[MP_HOME_FONT_NAV]+row_height+v->margin_bottom[MP_HOME_FONT_NAV];
+ unsigned stack=row_height+(MP_NAV_COUNT-1)*pitch;
+ if(available<stack&&MP_NAV_COUNT>1&&available>row_height){
+  pitch=(available-row_height)/(MP_NAV_COUNT-1);
+  if(pitch<row_height)pitch=row_height;
+  stack=row_height+(MP_NAV_COUNT-1)*pitch;
+ }
+ int start=(int)available-(int)stack;
+ unsigned opacity=v->shortcut_opacity;
+ int shortcut_x=(int)width-10;
+ if(overlay)mp_paint_fill_alpha(p,(struct mp_ui_rect){0,start-12,width+28,stack+24},
+                                theme->status.box.background,opacity);
+ static const uint8_t *const icons[MP_NAV_COUNT] = {
+  [MP_NAV_SEARCH] = mp_icon_font_search, [MP_NAV_HOME] = mp_icon_font_home,
+  [MP_NAV_LIBRARY] = mp_icon_font_book_open, [MP_NAV_FAVORITES] = mp_icon_font_star,
+  [MP_NAV_COLLECTIONS] = mp_icon_font_album, [MP_NAV_DISCOVERY] = mp_icon_font_deno,
+  [MP_NAV_APPS] = mp_icon_font_tools, [MP_NAV_SETTINGS] = mp_icon_font_sliders_vertical
+ };
+ static const uint8_t *const shortcuts[MP_NAV_COUNT] = {
+  [MP_NAV_SEARCH] = mp_icon_font_mp1_button_x_outline,
+  [MP_NAV_HOME] = mp_icon_font_mp1_button_a_outline,
+  [MP_NAV_LIBRARY] = mp_icon_font_mp1_button_b_outline,
+  [MP_NAV_FAVORITES] = mp_icon_font_mp1_button_y_outline,
+  [MP_NAV_COLLECTIONS] = mp_icon_font_mp1_button_l1_outline,
+  [MP_NAV_DISCOVERY] = mp_icon_font_mp1_button_r1_outline,
+  [MP_NAV_APPS] = mp_icon_font_mp1_button_select_outline,
+  [MP_NAV_SETTINGS] = mp_icon_font_mp1_button_start_outline
+ };
+ mp_ui_bounds nav_boxes[MP_NAV_COUNT];int arranged_navigation=0;
+ if(v->sdk_layout){mp_ui_layout_item items[MP_NAV_COUNT];for(unsigned i=0;i<MP_NAV_COUNT;i++)items[i]=(mp_ui_layout_item){row_height,0,0};arranged_navigation=!mp_ui_layout_arrange((mp_ui_bounds){0,start,(int)width,(int)stack},MP_UI_LAYOUT_COLUMN,pitch-row_height,MP_UI_LAYOUT_START,MP_UI_LAYOUT_START,MP_UI_LAYOUT_NEAREST,items,MP_NAV_COUNT,nav_boxes);}
+ for(unsigned i=0;i<MP_NAV_COUNT;i++){
+  int y=arranged_navigation?nav_boxes[i].y:start+(int)(i*pitch);
+  int active=!overlay&&v->menu_open&&v->menu==i;
+  int icon_y=y+(int)(row_height-MP_PIXELARTICON_PREVIEW_SIZE)/2;
+  if(active)mp_paint_fill(p,(struct mp_ui_rect){6,y-12,width>12?width-12:0,56},theme->colors.status_text);
+  mp_pixelarticon_draw_alpha(p,((int)layout->rail_width-MP_PIXELARTICON_PREVIEW_SLOT)/2,
+                             icon_y,icons[i],active?f->recess:f->highlight,overlay?opacity:255);
+  if(!overlay&&width>150)
+   (void)wrapped_px(p,64,y+5,layout->menu_width>64?layout->menu_width-64:0,
+                    v->font_height[MP_HOME_FONT_NAV],mp_navigation[i].name,
+                    v->font_debug&&v->debug_target==MP_HOME_FONT_NAV?MP_FONT_DEBUG_RED:
+                    active?f->recess:theme->colors.status_text,1);
+  if(opacity)mp_pixelarticon_draw_alpha(p,shortcut_x,icon_y,shortcuts[i],theme->colors.status_text,opacity);
+ }
+}
 static void navigation(const struct mp_paint *p,void *ctx)
 {
- struct painting *c=ctx;const struct mp_pixel_frame *f=&c->theme->status.box.frame;
+ struct painting *c=ctx;
  unsigned w=c->layout->rail_width+(unsigned)c->v->drawer_px;
- /* The navigation rail shares the global background and artwork layers. */
- unsigned base=c->layout->menu_top>=c->layout->brand_text_height+c->layout->brand_margin_bottom?c->layout->menu_top-c->layout->brand_text_height-c->layout->brand_margin_bottom:0;
- unsigned brand_top=base+c->v->margin_top[MP_HOME_FONT_BRAND];
- if(w>150)(void)wrapped_px(p,18,(int)brand_top,c->g.main.width,c->v->font_height[MP_HOME_FONT_BRAND],"MINPOCKET",font_color(c,MP_HOME_FONT_BRAND,c->theme->colors.status_text),1);
- unsigned row_height=32;
- for(unsigned i=0;i<MP_NAV_COUNT;i++){unsigned used=text_box_height(mp_navigation[i].name,c->v->font_height[MP_HOME_FONT_NAV])+2;if(used>row_height)row_height=used;}
- unsigned start=brand_top+text_box_height("MINPOCKET",c->v->font_height[MP_HOME_FONT_BRAND])+c->v->margin_bottom[MP_HOME_FONT_BRAND];
- for(unsigned i=0;i<MP_NAV_COUNT;i++){
-  unsigned pitch=c->v->margin_top[MP_HOME_FONT_NAV]+row_height+c->v->margin_bottom[MP_HOME_FONT_NAV];
-  int y=(int)(start+c->v->margin_top[MP_HOME_FONT_NAV]+i*pitch);
-  int active=c->v->menu_open&&c->v->menu==i;
-  if(active)mp_paint_fill(p,(struct mp_ui_rect){6,y-12,w>12?w-12:0,56},c->theme->colors.status_text);
-  const uint32_t colors[]={0,f->shadow,f->mid,f->highlight,f->light};
-  for(unsigned row=0;row<16;row++)for(unsigned col=0;col<16;col++){
-   unsigned role=mp_navigation[i].pixels[row][col];if(!role)continue;
-   uint32_t ink=active?f->recess:colors[role];
-   mp_paint_fill(p,(struct mp_ui_rect){((int)c->layout->rail_width-32)/2+(int)col*2,y+(int)row*2,2,2},ink);
-  }
-  if(w>150)(void)wrapped_px(p,64,y+5,c->layout->menu_width>64?c->layout->menu_width-64:0,c->v->font_height[MP_HOME_FONT_NAV],mp_navigation[i].name,font_color(c,MP_HOME_FONT_NAV,active?f->recess:c->theme->colors.status_text),1);
- }
+ /* The open and closed logos share the sidebar header's independent inset. */
+ unsigned image_width=w>=MP_BRAND_SIDEBAR_WIDTH?MP_BRAND_SIDEBAR_WIDTH:MP_BRAND_RAIL_WIDTH;
+ unsigned image_height=w>=MP_BRAND_SIDEBAR_WIDTH?MP_BRAND_SIDEBAR_HEIGHT:MP_BRAND_RAIL_HEIGHT;
+ const uint32_t *image=w>=MP_BRAND_SIDEBAR_WIDTH?mp_brand_sidebar:mp_brand_rail;
+ mp_brand_draw(p,((int)w-(int)image_width)/2,30+(int)c->v->margin_top[MP_HOME_FONT_BRAND],
+               image_width,image_height,image);
+ navigation_rows(p,c->v,c->theme,c->layout,w,0);
+}
+void mp_home_view_draw_shortcuts(const struct mp_home_state *v,const struct mp_theme *theme,
+                                const struct mp_home_layout *layout,const struct mp_font_surface *surface)
+{
+ if(!v->shortcut_opacity)return;
+ const struct mp_paint paint={.surface=*surface};
+ navigation_rows(&paint,v,theme,layout,layout->rail_width,1);
 }
 static void debug_outline(const struct mp_paint *p,void *context)
 {
@@ -781,14 +865,46 @@ void mp_home_view_draw(struct mp_home_state *v,const struct mp_theme *theme,cons
                        const struct mp_font_surface *surface,mp_scene_painter overlay,void *context)
 {
  v->viewport_width=surface->width;v->viewport_height=surface->height;
+ if(v->startup_hold&&v->startup_frame&&surface->width==960&&surface->height==720){
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+  /* The shared scene renderer settles geometry before painting. */
+  if(v->sdk_layout&&v->catalog_ready&&v->startup_live&&home_theme_draw(v,surface)){
+   v->startup_hold=0;v->startup_frame=NULL;
+   struct mp_paint paint={.surface=*surface};
+   if(v->shortcut_opacity)navigation_rows(&paint,v,theme,layout,layout->rail_width,1);
+   if(overlay)overlay(&paint,context);
+   return;
+  }
+#endif
+  struct mp_paint paint={.surface=*surface};paint_startup(v,&paint);
+  if(v->shortcut_opacity)navigation_rows(&paint,v,theme,layout,layout->rail_width,1);
+  if(overlay)overlay(&paint,context);
+  return;
+ }
+ if(!v->sdk_layout&&v->startup_frame&&surface->width==960&&surface->height==720&&!strcmp(v->rows[v->row].cards[v->index[v->row]].id,v->startup_id)){
+  struct mp_paint paint={.surface=*surface};paint_startup(v,&paint);if(overlay)overlay(&paint,context);return;
+ }
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ /* The theme scene has no M-hold shortcut legend. Draw the same shared legend Settings and the
+  * legacy rail use, above the scene and below the status overlay. */
+ if(v->sdk_layout&&home_theme_draw(v,surface)){
+  struct mp_paint paint={.surface=*surface};
+  if(v->shortcut_opacity)navigation_rows(&paint,v,theme,layout,layout->rail_width,1);
+  if(overlay)overlay(&paint,context);
+  return;
+ }
+#endif
+
  struct painting c={v,theme,layout,geometry(v,layout,surface->width,surface->height)};
  struct mp_scene scene={0};struct mp_ui_rect full={0,0,surface->width,surface->height};
  struct mp_ui_rect main={ (int)layout->rail_width,0,surface->width>layout->rail_width?surface->width-layout->rail_width:0,surface->height};
  (void)mp_scene_add(&scene,layout->background_layer,full,background,&c);
  (void)mp_scene_add(&scene,layout->artwork_layer,full,artwork,&c);
- struct mp_ui_rect info=c.g.context_paint;info.x+=v->drawer_px;unsigned title_width=cap(mp_home_title_wrap_width(layout,surface->width),info.width);
- unsigned body_width=info.width*layout->info_width_percent/100;info.width=title_width>body_width?title_width:body_width;
- unsigned description_width=cap(mp_home_description_wrap_width(layout,surface->width),c.g.context.width);if(description_width>info.width)info.width=description_width;
+ struct mp_ui_rect info=c.g.context_paint;
+ info.x+=v->drawer_px;
+ info.width=c.g.title.width;
+ if(c.g.metadata.width>info.width)info.width=c.g.metadata.width;
+ if(c.g.description.width>info.width)info.width=c.g.description.width;
  (void)mp_scene_add(&scene,layout->details_layer,info,details,&c);
  struct mp_ui_rect rows=main;rows.y=c.g.shelves.y-12;rows.height=surface->height>(unsigned)rows.y?surface->height-(unsigned)rows.y:0;
  (void)mp_scene_add(&scene,layout->shelves_layer,rows,shelves,&c);
@@ -798,3 +914,33 @@ void mp_home_view_draw(struct mp_home_state *v,const struct mp_theme *theme,cons
  if(overlay)(void)mp_scene_add(&scene,layout->status_layer,full,overlay,context);
  mp_scene_render(&scene,surface);
 }
+
+int mp_home_view_draw_live(struct mp_home_state *v,const struct mp_theme *theme,const struct mp_home_layout *layout,
+                           const struct mp_font_surface *surface,mp_scene_painter overlay,void *context)
+{
+#if !defined(MP_LIBRARY_TOOL) || defined(MP_HOME_THEME_CACHE)
+ if(!v||!surface||v->startup_hold||!v->sdk_layout||!v->theme_scene||!mp_home_video_present(&v->video))return -1;
+ if(mp_ui_scene_sync(v->theme_scene,v->theme_now)!=0||mp_ui_scene_tick(v->theme_scene,v->theme_now,1))return -1;
+ mp_ui_scene_model model=home_theme_model(v);
+ mp_ui_canvas canvas={surface->pixels,surface->width,surface->height,surface->x_stride,surface->y_stride};
+ if(mp_ui_scene_draw_live(v->theme_scene,&model,&canvas))return -1;
+ struct mp_paint paint={.surface=*surface};
+ if(v->shortcut_opacity)navigation_rows(&paint,v,theme,layout,layout->rail_width,1);
+ if(overlay)overlay(&paint,context);
+ return 0;
+#else
+ (void)v;(void)theme;(void)layout;(void)surface;(void)overlay;(void)context;return -1;
+#endif
+}
+
+#ifdef MP_HOME_THEME_CACHE
+/* Uses precisely the live semantic adapter and shared SDK/Clay interpreter.
+ * The caller owns a separate worker process and configures settled motion. */
+int mp_home_view_snapshot(struct mp_home_state *v,const struct mp_font_surface *surface){
+ return v&&surface&&home_theme_draw(v,surface)?0:-1;
+}
+#endif
+
+#if defined(MP_LIBRARY_TOOL) && !defined(MP_HOME_THEME_CACHE)
+void mp_home_view_prepare_scene(struct mp_home_state *v,unsigned ms){(void)v;(void)ms;}
+#endif

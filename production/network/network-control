@@ -1,0 +1,608 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/sbin:/usr/bin
+umask 077
+
+runtime=/run/minpocket-system
+network=/run/launchpad/network
+control=$runtime/network-control
+state=$runtime/network-state
+lock=$runtime/network-control.lock
+tcp_tables=/proc/net/tcp
+if [ -r /proc/net/tcp6 ]; then tcp_tables="$tcp_tables /proc/net/tcp6"; fi
+ready=$runtime/network-suspend-ready
+# minpocket-services passes the SSH host key only when the device has root-owned developer keys
+# (/media/Data/.ssh); without it SSH stays off. Wi-Fi uses the networks saved in Settings.
+host_key=${MP_SSH_HOST_KEY:-}
+
+stop_event_monitor()
+{
+    if [ -n "${event_pid:-}" ] && [ "/proc/$event_pid/exe" -ef /sbin/minpocket-wifi-events ]; then kill "$event_pid" 2>/dev/null || true; fi
+    event_pid=
+}
+
+start_event_monitor()
+{
+    [ "$wifi" -eq 1 ] && [ "$sleeping" -eq 0 ] || return 0
+    if [ -n "$event_pid" ] && [ "/proc/$event_pid/exe" -ef /sbin/minpocket-wifi-events ]; then return 0; fi
+    [ -x /sbin/minpocket-wifi-events ] || return 0
+    /sbin/minpocket-wifi-events "$event_generation" 3>&- >>"$runtime/wifi-events.log" 2>&1 &
+    event_pid=$!
+}
+
+is_dropbear()
+{
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    [ "${1}" -gt 1 ] && [ "/proc/$1/exe" -ef /usr/sbin/dropbear ]
+}
+
+if [ "$#" -eq 0 ]; then
+    adopt=0
+elif [ "$#" -eq 2 ] && [ "$1" = adopt ] && is_dropbear "$2"; then
+    adopt=1
+else
+    exit 2
+fi
+
+mkdir "$lock"
+cleanup()
+{
+    stop_event_monitor
+    rm -f "$control" "$state" "$ready"
+    rmdir "$lock"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+rm -f "$control" "$state" "$ready"
+/usr/bin/busybox mkfifo "$control"
+exec 3<>"$control"
+
+wifi=0
+ssh=1
+ssh_running=0
+wifi_sleep=0
+sleep_applied=-1
+ssh_error=
+sleep_error=
+sleeping=0
+link_ready=0
+recovering=0
+recovery_generation=0
+recovery_pid=
+wake_log=
+wifi_pid=
+event_pid=
+event_generation=1
+station_seen=0
+address_wait_started=0
+initial_link_pending=0
+last_diagnostic=0
+diagnostic_count=0
+ssh_pid=
+ip_pending=0
+ip_generation=0
+ip_rollback_pid=
+preferences=/media/Data/System/Settings
+network_settings=/var/lib/minpocket/applications/system-network
+storage_seen=0
+setting()
+{
+    /sbin/minpocket-settings "$@"
+}
+
+save_preference()
+{
+    setting set "$1" "$2" || printf 'Could not save network preference %s.\n' "$1" >&2
+}
+
+wifi_preference=1
+if [ -x /sbin/minpocket-settings ]; then
+    # Data setup runs after frame two. Keep diagnostics reachable if it fails.
+    attempt=0
+    while [ ! -f /run/minpocket-data-layout.ready ] && [ "$attempt" -lt 120 ]; do
+        attempt=$((attempt + 1))
+        sleep 0.1
+    done
+    if [ -f /run/minpocket-data-layout.ready ]; then
+        wifi_preference=$(setting get wifi-enabled 1)
+        ssh=$(setting get ssh-enabled 1)
+        wifi_sleep=$(setting get wifi-sleep-enabled 0)
+        [ -f "$preferences/wifi-sleep-enabled" ] || save_preference wifi-sleep-enabled "$wifi_sleep"
+        [ -f "$preferences/wifi-enabled" ] || save_preference wifi-enabled "$wifi_preference"
+        [ -f "$preferences/ssh-enabled" ] || save_preference ssh-enabled "$ssh"
+    fi
+fi
+publish()
+{
+    temporary=$(mktemp "$runtime/.network-state.XXXXXXXX")
+    printf '%s %s %s %s %s\n%s\n%s\n' "$wifi" "$ssh" "$ssh_running" "$wifi_sleep" "$sleep_applied" "$ssh_error" "$sleep_error" > "$temporary"
+    mv -f "$temporary" "$state"
+}
+# Saved networks live on Data, bind-mounted over the app store's system-network folder by appctl once Data and the
+# app platform are up. Only that bind is the network store; the folder underneath is empty.
+network_store_ready(){ grep -Eq ' /var/lib/minpocket/applications/system-network ext4 ' /proc/1/mounts; }
+wait_for_network_store()
+{
+    # The saved profiles live on the protected application store. Starting a
+    # temporary profile first forces a second WPA/DHCP startup when it mounts.
+    # Keep diagnostics available if that store cannot be mounted.
+    wait_attempt=0
+    while ! network_store_ready && [ "$wait_attempt" -lt 100 ]; do
+        wait_attempt=$((wait_attempt+1))
+        sleep .1
+    done
+    if network_store_ready; then storage_seen=1; fi
+    return 0
+}
+
+wifi_on()
+{
+    stop_event_monitor
+    event_generation=$((event_generation + 1))
+    station_seen=0
+    sleep_applied=-1
+    sleep_error=
+    if [ "$storage_seen" = 0 ]; then wait_for_network_store; fi
+    configuration=$runtime/wifi-empty.conf
+    [ -f "$configuration" ] || printf 'update_config=0\n' > "$configuration"
+    if [ -f "$network_settings/wifi-networks.conf" ] && [ ! -L "$network_settings/wifi-networks.conf" ]; then configuration=$network_settings/wifi-networks.conf; fi
+    /usr/libexec/minpocket-network/launchpad-network start "$configuration" off 3>&- &
+    wifi_pid=$!
+    wifi=1
+    ip_boot_pending=1
+    initial_link_pending=1
+    link_ready=0
+}
+
+wifi_off()
+{
+    stop_event_monitor
+    event_generation=$((event_generation + 1))
+    station_seen=0
+    if [ -n "$wifi_pid" ] && [ "$(cat "/proc/$wifi_pid/comm" 2>/dev/null || true)" = launchpad-netwo ]; then
+        kill "$wifi_pid" 2>/dev/null || true
+    fi
+    /usr/libexec/minpocket-network/launchpad-network stop 3>&- || return 1
+    interface=$(cat "$network/interface" 2>/dev/null || true)
+    case "$interface" in ''|lp-link|*[!a-zA-Z0-9_.:-]*) interface= ;; esac
+    if [ -n "$interface" ] && [ -d "/sys/class/net/$interface/phy80211" ]; then
+        ip addr flush dev "$interface"
+        ip link set "$interface" down
+    fi
+    rfkill block wifi || true
+    rm -f "$network/address"
+    wifi_pid=
+    wifi=0
+    sleep_applied=-1
+    sleep_error=
+    link_ready=0
+}
+
+start_ssh()
+{
+    : > "$runtime/ssh-start.log"
+    if [ -z "$host_key" ] || [ ! -r "$host_key" ]; then
+        ssh_pid=
+        ssh_running=0
+        ssh_error="SSH has no host key on this system."
+        return 1
+    fi
+    dropbear -F -E -s -j -k -m -K 30 -I 0 -p 22 -r "$host_key" 3>&- 2>>"$runtime/ssh-start.log" &
+    ssh_pid=$!
+    # Initial CPU/storage contention can delay exec or socket creation beyond
+    # 100ms. Retain the owned candidate while waiting; never orphan a server.
+    for ssh_attempt in $(seq 10); do
+        sleep 0.1
+        if is_dropbear "$ssh_pid" && awk '$2 ~ /:0016$/ && $4 == "0A" {found=1} END {exit !found}' $tcp_tables; then
+            ssh_running=1
+            ssh_error=
+            return 0
+        fi
+    done
+    kill "$ssh_pid" 2>/dev/null || true
+    wait "$ssh_pid" 2>/dev/null || true
+    ssh_pid=
+    ssh_running=0
+    ssh_error="SSH could not start: $(tail -n 1 "$runtime/ssh-start.log" | tr '\r\n' '  ' | cut -c 1-120)"
+    return 1
+}
+
+stop_ssh()
+{
+    if is_dropbear "$ssh_pid"; then
+        kill "$ssh_pid" 2>/dev/null || true
+    fi
+    # Dropbear has a process per connection. Shut down authenticated sessions too.
+    for exe in /proc/[0-9]*/exe; do
+        if [ "$exe" -ef /usr/sbin/dropbear ]; then
+            pid=${exe#/proc/}
+            kill "${pid%/exe}" 2>/dev/null || true
+        fi
+    done
+    n=0
+    while awk '$2 ~ /:0016$/ && $4 == "0A" {found=1} END {exit !found}' $tcp_tables; do
+        [ "$n" -lt 10 ] || return 1
+        n=$((n + 1))
+        sleep 0.02
+    done
+    ssh_pid=
+    ssh_running=0
+}
+
+wifi_ready()
+{
+    read -r carrier </sys/class/net/wlan0/carrier && [ "$carrier" = 1 ] &&
+        grep -qx 'state=connected' /run/minpocket-wifi-status &&
+        wifi_has_address
+}
+wifi_has_address(){ ip -4 addr show dev wlan0 | grep -q 'inet '; }
+wifi_associated(){ grep -qx 'associated=1' /run/minpocket-wifi-status; }
+wifi_link_present(){ read -r link </sys/class/net/wlan0/carrier && [ "$link" = 1 ]; }
+apply_ip_profile(){ /usr/libexec/minpocket-network/ip-config apply "$1"; }
+apply_initial_address()
+{
+    # Address configuration starts after authentication, before the usable
+    # connection state that itself requires an address. This also prevents a
+    # circular wait when the saved profile uses a static address.
+    if [ "$ip_boot_pending" = 1 ] && wifi_associated; then
+        if [ -f "$network_settings/network-ip.conf" ]; then apply_ip_profile "$network_settings/network-ip.conf" || true; fi
+        ip_boot_pending=0
+    fi
+}
+
+apply_wifi_sleep()
+{
+    [ "$wifi" -eq 1 ] && [ "$link_ready" -eq 1 ] && [ "$sleeping" -eq 0 ] || { sleep_applied=-1; sleep_error=; return 0; }
+    [ "$sleep_applied" -eq "$wifi_sleep" ] && return 0
+    mode=off; [ "$wifi_sleep" -eq 0 ] || mode=on
+    if iw dev wlan0 set power_save "$mode" 2>"$runtime/wifi-sleep.log" &&
+       iw dev wlan0 get power_save | grep -qx "Power save: $mode"; then
+        sleep_applied=$wifi_sleep
+        sleep_error=
+    else
+        sleep_applied=-1
+        sleep_error="Wi-Fi sleep could not be applied: $(tail -n 1 "$runtime/wifi-sleep.log" | tr '\r\n' '  ' | cut -c 1-105)"
+    fi
+}
+
+reconcile_ssh()
+{
+    if [ "$ssh_running" -eq 1 ] && ! is_dropbear "$ssh_pid"; then ssh_running=0; ssh_pid=; fi
+    if [ "$sleeping" -eq 0 ] && [ "$recovering" -eq 0 ] && [ "$wifi" -eq 1 ] && [ "$ssh" -eq 1 ] && [ "$link_ready" -eq 1 ] && wifi_ready; then
+        if is_dropbear "$ssh_pid"; then ssh_running=1; ssh_error=; else start_ssh; fi
+    else
+        if [ "$ssh_running" -eq 1 ]; then stop_ssh || return 1; fi
+        # Disabled Wi-Fi, sleep and association waits are normal service states.
+        ssh_error=
+    fi
+}
+
+log_recovery()
+{
+    printf 'Wi-Fi recovery: %s\n' "$1"
+    if [ -n "$wake_log" ] && [ -f "$wake_log" ]; then
+        printf '\nWi-Fi recovery: %s\n' "$1" >> "$wake_log"
+    fi
+}
+
+stop_recovery()
+{
+    recovery_generation=$((recovery_generation + 1))
+    if [ -n "$recovery_pid" ]; then kill "$recovery_pid" 2>/dev/null || true; fi
+    recovery_pid=
+    recovering=0
+}
+
+renew_dhcp()
+{
+    pid=$(cat "$network/dhcp.pid" 2>/dev/null || true)
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$pid" = "$(cat "$network/service.pid" 2>/dev/null || true)" ] &&
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null || true)" = udhcpc ] &&
+        kill -USR1 "$pid"
+}
+
+schedule_recovery()
+{
+    recovering=1
+    (
+        static_config=$network_settings/network-ip.conf
+        [ ! -f "$runtime/network-ip-pending" ] || static_config=$network_settings/network-ip.pending
+        if [ -f "$static_config" ] && [ "$(cut -d ' ' -f 1 "$static_config")" = 1 ]; then
+            for attempt in $(seq 12); do
+                if wifi_associated && apply_ip_profile "$static_config"; then
+                    gateway=$(ip -4 route show dev wlan0 | awk '$1 == "default" && $2 == "via" {print $3;exit}')
+                    if [ -z "$gateway" ] || /usr/bin/busybox arping -q -f -I wlan0 -c 2 -w 2 "$gateway"; then printf 'recover-ready %s\n' "$recovery_generation" > "$control";exit 0;fi
+                fi
+                sleep 1
+            done
+            printf 'recover-cycle %s\n' "$recovery_generation" > "$control";exit 0
+        fi
+        # Initial DHCP can stall even though authentication completed. Ask the
+        # owned client to renew before the bounded recovery/cycle fallback.
+        if wifi_associated && ! wifi_has_address; then printf 'recover-renew %s\n' "$recovery_generation" > "$control"; fi
+        for attempt in $(seq 12); do
+            if wifi_ready; then
+                previous_lease=$(stat -c %Y "$network/address" 2>/dev/null || true)
+                sleep 1
+                printf 'recover-renew %s\n' "$recovery_generation" > "$control"
+                for renewal in $(seq 6); do
+                    sleep 1
+                    lease=$(stat -c %Y "$network/address" 2>/dev/null || true)
+                    [ -n "$lease" ] && [ "$lease" != "$previous_lease" ] && wifi_ready || continue
+                    gateway=$(ip -4 route show dev wlan0 | awk '$1 == "default" && $2 == "via" {print $3; exit}')
+                    if [ -z "$gateway" ] || /usr/bin/busybox arping -q -f -I wlan0 -c 2 -w 2 "$gateway"; then
+                        address=$(cat "$network/address")
+                        /usr/bin/busybox arping -q -U -I wlan0 -c 1 -w 1 "$address" || true
+                        printf 'recover-ready %s\n' "$recovery_generation" > "$control"
+                        exit 0
+                    fi
+                    break
+                done
+                break
+            fi
+            sleep 1
+        done
+        printf 'recover-cycle %s\n' "$recovery_generation" > "$control"
+    ) 3>&- &
+    recovery_pid=$!
+}
+
+record_network_event()
+{
+    diagnostic_reason=${1:-wake}
+    diagnostic_now=$(cut -d . -f 1 /proc/uptime)
+    [ "$diagnostic_count" -lt 8 ] || return 0
+    [ "$diagnostic_count" = 0 ] || [ "$diagnostic_now" -ge "$((last_diagnostic + 30))" ] || return 0
+    last_diagnostic=$diagnostic_now
+    diagnostic_count=$((diagnostic_count + 1))
+    diagnostics=/media/Data/System/Diagnostics
+    [ -d "$diagnostics" ] && [ -w "$diagnostics" ] || return 0
+    # The capture runs for ~15 s. It is written in RAM and copied to Data in one short write when it ends: an open
+    # writer on Data makes the shutdown's read-only remount fail, so a Restart in that window left Data needing a
+    # journal recovery on the next boot (T116).
+    wake_log=$(mktemp "$runtime/network-incident.XXXXXXXX") || return 0
+    (
+        publish()
+        {
+            published=$(mktemp "$diagnostics/network-incident.XXXXXXXX") &&
+                cat "$wake_log" > "$published" || rm -f "$published"
+            rm -f "$wake_log"
+        }
+        snapshot()
+        {
+            printf '\n%s uptime ' "$1"
+            cat /proc/uptime
+            printf 'Wi-Fi preference, SSH preference, SSH running: '
+            cat "$state" 2>/dev/null || true
+            printf 'Wi-Fi monitor:\n'
+            cat /run/minpocket-wifi-status 2>/dev/null || true
+            for service in service dhcp wpa; do
+                pid=$(cat "$network/$service.pid" 2>/dev/null || true)
+                case "$pid" in
+                    ''|*[!0-9]*) printf '%s: unavailable\n' "$service" ;;
+                    *) printf '%s PID %s: ' "$service" "$pid"
+                       cat "/proc/$pid/comm" 2>/dev/null || printf 'exited\n' ;;
+                esac
+            done
+            printf 'Recent DHCP and authentication messages:\n'
+            tail -12 "$runtime/network.log" "$network/wpa.log" 2>/dev/null || true
+            ip link show dev wlan0 || true
+            ip -4 addr show dev wlan0 || true
+            ip -4 route show dev wlan0 || true
+            ip -4 neigh show dev wlan0 || true
+            /usr/bin/busybox timeout -k 1 2 iw dev wlan0 link || true
+            printf 'SSH listeners:\n'
+            awk '$2 ~ /:0016$/ && $4 == "0A" {print}' $tcp_tables
+            printf 'Recent kernel messages:\n'
+            dmesg | grep -Ei 'PM: suspend|wlan0|rtw88|rtw_|fe2c0000|sdio|cfg80211' | tail -35 || true
+        }
+        printf 'Network diagnostic (%s) at ' "$diagnostic_reason"
+        /usr/bin/busybox date -u '+%Y-%m-%dT%H:%M:%SZ'
+        snapshot 'First sample'
+        sleep 5
+        snapshot '5 seconds later'
+        sleep 10
+        snapshot '15 seconds later'
+        exec >/dev/null 2>&1
+        publish
+    ) >> "$wake_log" 2>&1 3>&- &
+}
+
+station_event()
+{
+    [ "$2" = "$event_generation" ] || return 0
+    [ "$wifi" -eq 1 ] && [ "$sleeping" -eq 0 ] || return 0
+    if [ "$1" = station-disconnected ]; then
+        link_ready=0
+        record_network_event station-disconnected
+    else
+        if [ "$station_seen" -eq 1 ] && [ "$recovering" -eq 0 ]; then
+            link_ready=0
+            record_network_event station-reconnected
+            schedule_recovery
+        fi
+        station_seen=1
+    fi
+}
+
+observe_address()
+{
+    # An association is not a usable IPv4 connection. Do not disturb scanning,
+    # intentional Wi-Fi off/sleep, or an address configuration transaction.
+    if [ "$wifi" != 1 ] || [ "$sleeping" != 0 ] || [ "$recovering" != 0 ] ||
+       [ "$ip_pending" != 0 ] || ! wifi_associated || wifi_has_address; then
+        address_wait_started=0
+        return 0
+    fi
+    if [ "$address_wait_started" = 0 ]; then address_wait_started=$1; return 0; fi
+    [ "$1" -ge "$((address_wait_started + 15))" ] || return 0
+    address_wait_started=0
+    link_ready=0
+    record_network_event address-timeout
+    log_recovery "associated without an address; requesting address recovery"
+    schedule_recovery
+}
+observe_initial_link()
+{
+    [ "$initial_link_pending" = 1 ] && [ "$wifi" = 1 ] && [ "$sleeping" = 0 ] &&
+        [ "$recovering" = 0 ] && [ "$ip_pending" = 0 ] && wifi_link_present || return 0
+    initial_link_pending=0
+    link_ready=0
+    # The first connection after boot is not an incident: no diagnostic capture (one per boot filled Data, T116).
+    log_recovery "verifying initial address and local link"
+    schedule_recovery
+}
+
+if [ "$adopt" -eq 1 ]; then
+    storage_seen=1
+    ssh_running=1
+    ssh_pid=$2
+    if wifi_ready; then link_ready=1; station_seen=1; fi
+    if [ "$(cat "$network/enabled" 2>/dev/null || true)" = 1 ]; then
+        wifi=1
+    fi
+else
+    ip link set lo up
+    iw reg reload || true
+    if [ "$wifi_preference" -eq 1 ]; then wifi_on; fi
+fi
+if [ "$adopt" -eq 1 ] && [ "$wifi_preference" -eq 0 ]; then
+    stop_ssh || true
+    wifi_off || true
+fi
+apply_saved_hostname()
+{
+if [ -f "$network_settings/network-hostname" ]; then
+    name=$(cat "$network_settings/network-hostname")
+    if printf '%s\n' "$name" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'; then printf '%s\n' "$name" > /proc/sys/kernel/hostname; fi
+fi
+}
+apply_saved_hostname
+observe_storage()
+{
+    [ "$storage_seen" = 0 ] || return 0
+    network_store_ready || return 0
+    storage_seen=1
+    apply_saved_hostname
+    ip_boot_pending=1
+    # Initial networking can precede the protected application store mount.
+    if [ "$wifi" = 1 ] && [ -f "$network_settings/wifi-networks.conf" ]; then
+        active=$(cat "$network/config-path" 2>/dev/null || true)
+        if [ "$active" != "$network_settings/wifi-networks.conf" ]; then
+            if stop_ssh && wifi_off; then wifi_on; fi
+        fi
+    fi
+}
+rm -f "$runtime/network-ip-pending"
+ip_boot_pending=1
+start_event_monitor
+apply_wifi_sleep
+reconcile_ssh || true
+publish
+
+while :; do
+    request=
+    IFS= read -r -t 2 request <&3 || true
+    case "$request" in
+        'wifi on')
+            save_preference wifi-enabled 1
+            [ "$wifi" -eq 1 ] || wifi_on ;;
+        'wifi off')
+            save_preference wifi-enabled 0
+            stop_recovery
+            if [ "$wifi" -eq 1 ] && stop_ssh; then wifi_off || true; fi ;;
+        'ip apply')
+            if [ "$ip_pending" = 0 ] && /usr/libexec/minpocket-network/ip-config validate "$network_settings/network-ip.pending"; then
+                if [ -f "$network_settings/network-ip.conf" ]; then cp "$network_settings/network-ip.conf" "$runtime/network-ip.previous"; else printf '0 - 24 - 0 - -\n' > "$runtime/network-ip.previous"; fi
+                ip_generation=$((ip_generation + 1));ip_pending=1
+                : > "$runtime/network-ip-pending"
+                # Arm rollback before changing any address or stopping DHCP.
+                (sleep 30; printf 'ip rollback %s\n' "$ip_generation" > "$control") 3>&- &
+                ip_rollback_pid=$!
+                if ! /usr/libexec/minpocket-network/ip-config apply "$network_settings/network-ip.pending"; then
+                    rm -f "$runtime/network-ip-pending"
+                    /usr/libexec/minpocket-network/ip-config apply "$runtime/network-ip.previous" || true
+                    ip_pending=0
+                    printf 'failed\n' > "$runtime/network-ip-result"
+                else printf 'pending\n' > "$runtime/network-ip-result"; fi
+            fi ;;
+        'ip keep')
+            if [ "$ip_pending" = 1 ]; then
+                mv "$network_settings/network-ip.pending" "$network_settings/network-ip.conf"
+                sync
+                ip_pending=0;rm -f "$runtime/network-ip-pending"
+                printf 'kept\n' > "$runtime/network-ip-result"
+            fi ;;
+        'ip revert'|'ip rollback '*)
+            token=$ip_generation
+            case "$request" in 'ip rollback '*) token=${request#ip rollback };; esac
+            if [ "$ip_pending" = 1 ] && [ "$token" = "$ip_generation" ]; then
+                rm -f "$runtime/network-ip-pending"
+                /usr/libexec/minpocket-network/ip-config apply "$runtime/network-ip.previous" || true
+                ip_pending=0;printf 'reverted\n' > "$runtime/network-ip-result"
+                rm -f "$network_settings/network-ip.pending"
+            fi ;;
+        'wifi-sleep on') wifi_sleep=1; sleep_applied=-1; save_preference wifi-sleep-enabled 1 ;;
+        'wifi-sleep off') wifi_sleep=0; sleep_applied=-1; save_preference wifi-sleep-enabled 0 ;;
+        'ssh on') save_preference ssh-enabled 1; ssh=1 ;;
+        'ssh off') save_preference ssh-enabled 0; ssh=0 ;;
+        'suspend '*)
+            token=${request#suspend }
+            case "$token" in ''|*[!0-9]*) continue ;; esac
+            stop_recovery
+            sleeping=1
+            link_ready=0
+            if reconcile_ssh; then
+                publish
+                printf 'SSH paused for suspend at '
+                cat /proc/uptime
+                printf '%s\n' "$token" > "$ready"
+            fi
+            continue ;;
+        wake)
+            sleeping=0
+            link_ready=0
+            rm -f "$ready"
+            stop_recovery
+            wake_log=
+            record_network_event wake
+            if [ "$wifi" -eq 1 ]; then schedule_recovery; fi ;;
+        'recover-renew '*)
+            [ "${request#* }" = "$recovery_generation" ] && [ "$recovering" -eq 1 ] || continue
+            if renew_dhcp; then log_recovery "requested DHCP renewal"; fi ;;
+        'recover-ready '*)
+            [ "${request#* }" = "$recovery_generation" ] && [ "$recovering" -eq 1 ] || continue
+            recovery_pid=
+            recovering=0
+            link_ready=1
+            log_recovery "address configuration and local link verified" ;;
+        'recover-cycle '*)
+            [ "${request#* }" = "$recovery_generation" ] && [ "$recovering" -eq 1 ] || continue
+            recovery_pid=
+            recovering=0
+            log_recovery "cycling Wi-Fi after address recovery failed"
+            if [ "$wifi" -eq 1 ] && stop_ssh && wifi_off; then wifi_on; fi ;;
+        'station-disconnected '*|'station-connected '*) station_event "${request%% *}" "${request#* }" ;;
+        'link up') link_ready=1; sleep_applied=-1 ;;
+        'link down') link_ready=0 ;;
+        '') : ;;
+        *) continue ;;
+    esac
+    observe_storage
+    start_event_monitor
+    if [ "$wifi" = 1 ] && [ "$sleeping" = 0 ]; then
+        apply_initial_address
+        observe_initial_link
+        dns_config=$network_settings/network-ip.conf
+        [ "$ip_pending" = 0 ] || dns_config=$network_settings/network-ip.pending
+        if [ -f "$dns_config" ]; then
+            IFS=' ' read -r _mode _address _prefix _gateway manual_dns _dns1 _dns2 < "$dns_config" || true
+            if [ "${manual_dns:-0}" = 1 ]; then /usr/libexec/minpocket-network/ip-config dns || true; fi
+        fi
+        observe_address "$(cut -d . -f 1 /proc/uptime)"
+    fi
+    apply_wifi_sleep
+    reconcile_ssh || true
+    publish
+done

@@ -51,12 +51,13 @@ static int minpocket_boot(struct cmd_tbl *cmd, int flags, int argc,
 	    dev_read_addr(card->dev) != 0xfe2b0000 || disk->lba <= PAYLOAD_LBA)
 		return CMD_RET_FAILURE;
 
-	struct disk_partition partition;
-	if (part_get_info(disk, 2, &partition) || partition.start != PAYLOAD_LBA ||
-	    partition.blksz != disk->blksz || !partition.size ||
-	    partition.size > PAYLOAD_LIMIT_BLOCKS ||
+	/* Layout v3 stage 1: the FIT is in `boot_a` (p4); the Home startup slots are the last
+	 * 8 MiB of `misc` (p2). A/B slot choice and recovery entry come later (T082). */
+	struct disk_partition partition, misc;
+	if (part_get_info(disk, PAYLOAD_PART, &partition) || partition.start != PAYLOAD_LBA ||
+	    partition.blksz != disk->blksz || partition.size != PAYLOAD_LIMIT_BLOCKS ||
 	    partition.size > disk->lba - PAYLOAD_LBA ||
-	    strcmp((const char *)partition.name, "minpocket"))
+	    strcmp((const char *)partition.name, "boot_a"))
 		return CMD_RET_FAILURE;
 
 	void *fit = (void *)PAYLOAD_ADDRESS;
@@ -69,8 +70,7 @@ static int minpocket_boot(struct cmd_tbl *cmd, int flags, int argc,
 	if (blk_dread(disk, PAYLOAD_LBA, 1, fit) != 1 || fdt_check_header(fit))
 		return CMD_RET_FAILURE;
 	size = fdt_totalsize(fit);
-	if (size < sizeof(struct fdt_header) || partition.size <= MP_HOME_RESERVED_BLOCKS ||
-	    size > (partition.size - MP_HOME_RESERVED_BLOCKS) * disk->blksz)
+	if (size < sizeof(struct fdt_header) || size > partition.size * disk->blksz)
 		return CMD_RET_FAILURE;
 	blocks = DIV_ROUND_UP(size, disk->blksz);
 	if (blocks > 1 &&
@@ -95,7 +95,10 @@ static int minpocket_boot(struct cmd_tbl *cmd, int flags, int argc,
 	if (image != -FDT_ERR_NOTFOUND)
 		return CMD_RET_FAILURE;
 
-	startup_load(disk, &partition);
+	if (!part_get_info(disk, MISC_PART, &misc) && misc.start == MISC_LBA &&
+	    misc.size == MISC_BLOCKS && misc.blksz == disk->blksz &&
+	    !strcmp((const char *)misc.name, "misc"))
+		startup_load(disk, &misc);
 	sd_ms = get_timer(start);
 	fit_header_read = true;
 	return minpocket_handoff(cmd, flags, argc, argv);

@@ -10,7 +10,7 @@ enum mp_home_action { MP_HOME_NONE, MP_HOME_OPEN_GAME, MP_HOME_OPEN_LIBRARY,
                       MP_HOME_OPEN_DISPLAY, MP_HOME_OPEN_POWER,
                       MP_HOME_OPEN_SEARCH, MP_HOME_OPEN_FAVORITES,
                       MP_HOME_OPEN_COLLECTIONS, MP_HOME_OPEN_DISCOVERY,
-                      MP_HOME_OPEN_SETTINGS };
+                      MP_HOME_OPEN_SETTINGS, MP_HOME_OPEN_APPS };
 unsigned mp_home_focus_move(unsigned focus, int horizontal, int direction);
 enum mp_home_action mp_home_activate(unsigned focus);
 void mp_home_draw(const struct mp_font_surface *surface, const struct mp_theme *theme,

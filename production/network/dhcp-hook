@@ -1,0 +1,8 @@
+#!/bin/sh
+# udhcpc hook (installed as /usr/libexec/minpocket-network/dhcp-hook): run the rk3566-base hook, then publish the resolver for every
+# process. The development network keeps its own files private (umask 077); /etc/resolv.conf in the OS root and
+# here points to /run/resolv.conf, readable by unprivileged apps (the Scraper worker).
+/usr/libexec/minpocket-network/launchpad-dhcp-base "$@"
+rc=$?
+/usr/libexec/minpocket-network/publish-resolver
+exit $rc

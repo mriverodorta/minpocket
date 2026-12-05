@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "id": 15,
+  "name": "Text and image lookahead example",
+  "screens": {
+    "home": {
+      "focus": "games",
+      "root": {
+        "type": "overlay",
+        "id": "root",
+        "width": 960,
+        "height": 720,
+        "children": [
+          {
+            "type": "shelf",
+            "id": "games",
+            "bind": "home.games",
+            "width": 960,
+            "height": 400,
+            "children": [
+              {
+                "type": "text",
+                "id": "title",
+                "bind": "item.caption",
+                "width": 224,
+                "height": "fit",
+                "font": 21
+              }
+            ]
+          },
+          {
+            "type": "preload",
+            "id": "nearbyTitles",
+            "bind": "home.games",
+            "columns": 2,
+            "children": [
+              {
+                "type": "text",
+                "id": "futureTitle",
+                "bind": "item.caption",
+                "width": 224,
+                "height": "fit",
+                "font": 21
+              },
+              {
+                "type": "image",
+                "id": "futureBackground",
+                "bind": "item.background",
+                "width": 960,
+                "height": 720
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

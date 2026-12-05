@@ -207,6 +207,72 @@ struct mp_battery_reading mp_battery_read(const char *directory)
     return reading;
 }
 
+static const char battery_sysfs[] = "/sys/class/power_supply/rk817-battery";
+static const char battery_calibration_marker[] = ".minpocket-rk817-calibrated-v1";
+
+static int battery_number(const char *directory, const char *attribute)
+{
+    char path[256];
+    int n = snprintf(path,sizeof path,"%s/%s",directory,attribute);
+    if (n < 0 || (size_t)n >= sizeof path) return -1;
+    FILE *file = fopen(path,"r");
+    int value = -1;
+    if (file) {
+        if (fscanf(file,"%d",&value) != 1) value = -1;
+        fclose(file);
+    }
+    return value;
+}
+
+/* Migrate the legacy value once on persistent Data and only at hardware Full.
+ * The device may arrive with a separately learned full charge capacity. */
+static int migrate_full_charge(void)
+{
+    enum {legacy = 3853000, design = 4000000};
+    char storage[20];
+    FILE *status = fopen("/run/minpocket-data.status","r");
+    if (!status) return 0;
+    int read_status = fscanf(status,"%19s",storage);
+    fclose(status);
+    if (read_status != 1 || (strcmp(storage,"existing") && strcmp(storage,"initialized"))) return 0;
+    int data = open("/run/minpocket-storage-private/Data/System",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if (data < 0) return 0;
+    int marker = openat(data,battery_calibration_marker,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if (marker >= 0) {
+        close(marker);
+        close(data);
+        return 1;
+    }
+
+    int done = 0;
+    int full = battery_number(battery_sysfs,"charge_full");
+    if (battery_number(battery_sysfs,"charge_full_design") != design || full < 0)
+        goto finish;
+    if (full == legacy) {
+        int fd = open("/sys/class/power_supply/rk817-battery/charge_full",O_WRONLY|O_CLOEXEC);
+        if (fd >= 0) {
+            static const char value[] = "4000000\n";
+            (void)write(fd,value,sizeof value - 1);
+            close(fd);
+        }
+        /* sysfs charge_now publishes the reseeded value on the next sample. */
+        goto finish;
+    }
+    if (full == design && battery_number(battery_sysfs,"charge_now") < design - 20000)
+        goto finish;
+    marker = openat(data,battery_calibration_marker,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if (marker >= 0) {
+        if (dprintf(marker,"charge_full_uah=%d\n",full) > 0 && fsync(marker) == 0) {
+            (void)fsync(data);
+            done = 1;
+        } else (void)unlinkat(data,battery_calibration_marker,0);
+        close(marker);
+    }
+finish:
+    close(data);
+    return done;
+}
+
 int mp_battery_monitor_start(int display_fd)
 {
     int pipe_fds[2];
@@ -232,9 +298,22 @@ int mp_battery_monitor_start(int display_fd)
     }
     close(pipe_fds[0]);
     close(display_fd);
+    int calibrated = 0;
+    int minimum_uv = battery_number(battery_sysfs,"voltage_min_design");
     for (;;) {
-        struct mp_battery_reading reading = mp_battery_read("/sys/class/power_supply/rk817-battery");
-        if (write(pipe_fds[1], &reading, sizeof reading) < 0 && errno != EAGAIN && errno != EINTR)
+        struct mp_battery_sample sample = {
+            .reading = mp_battery_read(battery_sysfs),
+            .online = battery_number("/sys/class/power_supply/rk817-charger","online"),
+            .voltage_uv = battery_number(battery_sysfs,"voltage_avg"),
+            .minimum_uv = minimum_uv,
+        };
+        if (minimum_uv < 0) minimum_uv = battery_number(battery_sysfs,"voltage_min_design");
+        if (!calibrated && sample.online == 1 && sample.reading.state == MP_BATTERY_FULL)
+            calibrated = migrate_full_charge();
+        struct timespec now;
+        if (!clock_gettime(CLOCK_BOOTTIME,&now))
+            sample.at_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        if (write(pipe_fds[1], &sample, sizeof sample) < 0 && errno != EAGAIN && errno != EINTR)
             _exit(0);
         struct timespec remaining = {.tv_sec = 2};
         while (nanosleep(&remaining, &remaining) && errno == EINTR) {

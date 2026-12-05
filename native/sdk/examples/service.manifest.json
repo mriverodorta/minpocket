@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "org.example.integration.service",
+  "name": "SDK integration service",
+  "version": "1.0.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "service",
+  "entry": {
+    "path": "app",
+    "args": [
+      "--service"
+    ]
+  },
+  "requires": {
+    "base": 1,
+    "minpocket-sdk": 1
+  },
+  "background": true,
+  "integration": {
+    "tray": true,
+    "events": true,
+    "watch": true,
+    "schedule": true,
+    "library_read": true
+  }
+}

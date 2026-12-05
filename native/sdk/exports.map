@@ -1,0 +1,141 @@
+/* Generated from abi/libminpocket.so.1.abi by abi.py map. Explicit symbols only: new symbols go in a new
+ * version node; removing or moving one needs a new soname major (native/sdk/abi.py check). */
+MINPOCKET_1.0 {
+ global:
+  mp_client_abi;
+  mp_client_audio;
+  mp_client_begin_frame;
+  mp_client_cancel_module;
+  mp_client_clear;
+  mp_client_close;
+  mp_client_cron;
+  mp_client_focused;
+  mp_client_home;
+  mp_client_interval;
+  mp_client_modal_set;
+  mp_client_notify;
+  mp_client_now_ms;
+  mp_client_open;
+  mp_client_open_file;
+  mp_client_open_module;
+  mp_client_poll;
+  mp_client_present;
+  mp_client_progress;
+  mp_client_publish;
+  mp_client_rect;
+  mp_client_subscribe;
+  mp_client_system_data;
+  mp_client_system_request;
+  mp_client_take_fd;
+  mp_client_text;
+  mp_client_text_width;
+  mp_client_tray;
+  mp_client_tray_text;
+  mp_client_unsubscribe;
+  mp_client_unwatch;
+  mp_client_wait;
+  mp_client_watch;
+ local: *;
+};
+
+MINPOCKET_1_2 {
+ global:
+  mp_font_draw;
+  mp_font_draw_px;
+  mp_font_draw_px_alpha;
+  mp_font_glyph;
+  mp_font_ink_bounds_px;
+  mp_font_line_height_px;
+  mp_font_width;
+  mp_font_width_px;
+  mp_style_cache;
+  mp_style_configure;
+  mp_style_font_at;
+  mp_style_font_count;
+  mp_style_font_name;
+  mp_style_get;
+  mp_style_icon;
+  mp_style_icon_at;
+  mp_style_icon_count;
+  mp_style_icon_name;
+  mp_style_refresh;
+  mp_style_resolve_icon;
+} MINPOCKET_1.0;
+
+MINPOCKET_1_3 {
+ global:
+  mp_theme_at;
+  mp_theme_color;
+  mp_theme_configure;
+  mp_theme_count;
+  mp_theme_generation;
+  mp_theme_get;
+  mp_theme_metric;
+  mp_theme_name;
+  mp_theme_read_file;
+  mp_theme_refresh;
+} MINPOCKET_1_2;
+
+MINPOCKET_1_4 {
+ global:
+  mp_startup_cache_inspect;
+  mp_startup_cache_open;
+  mp_startup_header_valid;
+} MINPOCKET_1_3;
+
+MINPOCKET_1_5 {
+ global:
+  mp_runtime_image_header_valid;
+  mp_runtime_image_inspect;
+  mp_runtime_image_open;
+} MINPOCKET_1_4;
+
+MINPOCKET_1_6 {
+ global:
+  mp_media_job_reaped;
+  mp_media_job_wait;
+  mp_media_jpeg_start;
+  mp_media_write_jpeg;
+} MINPOCKET_1_5;
+
+MINPOCKET_1_7 {
+ global:
+  mp_media_video_audio;
+  mp_media_video_audio_frames;
+  mp_media_video_close;
+  mp_media_video_descriptors;
+  mp_media_video_latest;
+  mp_media_video_open;
+  mp_media_video_reaped;
+  mp_media_video_update;
+} MINPOCKET_1_6;
+
+MINPOCKET_1_8 {
+ global:
+  mp_worker_job_begin;
+  mp_worker_job_end;
+  mp_worker_job_fd;
+  mp_worker_job_poll;
+  mp_worker_job_progress;
+} MINPOCKET_1_7;
+
+MINPOCKET_1_9 {
+ global:
+  mp_media_jpeg_start_dmabuf;
+} MINPOCKET_1_8;
+
+MINPOCKET_1_10 {
+ global:
+  mp_media_video_latest_dmabuf;
+  mp_media_video_open_with;
+} MINPOCKET_1_9;
+
+MINPOCKET_1_11 {
+ global:
+  mp_media_decode_close;
+  mp_media_decode_image;
+  mp_media_decode_reaped;
+  mp_media_decode_start;
+  mp_media_decode_wait;
+  mp_media_jpeg_size;
+} MINPOCKET_1_10;

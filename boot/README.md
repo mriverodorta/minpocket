@@ -9,7 +9,8 @@ shipping firmware binaries, stock image backups or personal card identities.
 - `cpu-boost.py` and `cpu-boost.h`: MP1 regulator and CPU boot-frequency changes.
 - `uboot-counter.py`, `uboot-profile.py`, `uboot-handoff-profile.py`: device-model
   deferral and counter instrumentation changes.
-- `lz4-frame.py`: kernel frame wrapping helper.
+- `lz4-frame.py`, `gzip-frame.py`, `zstd-frame.py`: kernel frame wrapping helpers.
+- `tests/`: host tests for `loader.c` against stub U-Boot headers.
 
 The integration expects matching U-Boot and MP1 base board sources. Copy the
 startup-cache implementation into the U-Boot tree as

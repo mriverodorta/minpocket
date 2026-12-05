@@ -1,0 +1,108 @@
+#!/bin/sh
+# Shared Wi-Fi association/DHCP. No embedded networks, passwords or SSH policy.
+set -eu
+export PATH=/bin:/sbin:/usr/sbin:/usr/bin
+state=/run/launchpad/network
+mkdir -p "$state"
+if [ -f "$state/lease" ] && [ "$(cat "$state/lease")" != "${LAUNCHPAD_NETWORK_LEASE:-}" ];then
+ echo 'Wireless interface is leased to a foreground network session' >&2;exit 4
+fi
+case "${1:-}" in
+ release-address)
+  [ "$#" = 1 ] || exit 2
+  interface=$(cat "$state/interface" 2>/dev/null || true)
+  case "$interface" in ''|lp-link|*[!a-zA-Z0-9_.:-]*) exit 3;;esac
+  [ -d "/sys/class/net/$interface/phy80211" ] || exit 3
+  ip addr flush dev "$interface"
+  rm -f "$state/address";;
+ resume)
+  # Kernel sleep can drop the station association while udhcpc keeps a long
+  # lease. Renew once after real association returns, without cycling Wi-Fi or
+  # replacing credentials. A changed/off/leased session cancels this worker.
+  [ "$#" = 1 ] || exit 2
+  [ "$(cat "$state/enabled" 2>/dev/null || true)" = 1 ] || exit 0
+  interface=$(cat "$state/interface" 2>/dev/null || true)
+  case "$interface" in ''|lp-link|*[!a-zA-Z0-9_.:-]*) exit 3;;esac
+  pid=$(cat "$state/dhcp.pid" 2>/dev/null || true)
+  case "$pid" in ''|*[!0-9]*) exit 3;;esac
+  [ "$(cat "/proc/$pid/comm" 2>/dev/null || true)" = udhcpc ] || exit 3
+  generation=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null) || exit 3
+  [ -n "$generation" ] || exit 3
+  current(){
+   [ "$(cat "$state/enabled" 2>/dev/null || true)" = 1 ] &&
+   [ ! -e "$state/lease" ] &&
+   [ "$(cat "$state/interface" 2>/dev/null || true)" = "$interface" ] &&
+   [ "$(cat "$state/dhcp.pid" 2>/dev/null || true)" = "$pid" ] &&
+   [ "$(cat "$state/service.pid" 2>/dev/null || true)" = "$pid" ] &&
+   [ "$(cat "/proc/$pid/comm" 2>/dev/null || true)" = udhcpc ] &&
+   [ "$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)" = "$generation" ]
+  }
+  [ ! -L "$state/resume.lock" ] || exit 3
+  exec 8>"$state/resume.lock"
+  /usr/bin/busybox flock -n 8 || exit 0
+  attempt=0
+  while [ "$attempt" -lt 30 ];do
+   current || exit 0
+   if timeout -k 1 2 wpa_cli -p "$state/wpa" -i "$interface" status 2>/dev/null | grep -qx 'wpa_state=COMPLETED' &&
+      timeout -k 1 2 iw dev "$interface" link 2>/dev/null | grep -q '^Connected to ';then
+    current || exit 0
+    kill -USR1 "$pid"
+    echo 'Resume: requested renewal from the owned DHCP client'
+    exit 0
+   fi
+   attempt=$((attempt+1));sleep 1
+  done
+  echo 'Resume: station association did not return within the retry window' >&2
+  exit 4;;
+ start)
+  [ "$#" -ge 2 ] && [ "$#" -le 3 ] || exit 2
+  profile=${LAUNCHPAD_PROFILE_DIR:-/etc/launchpad}
+  if [ -r "$profile/features-selected" ] && ! grep -Fxq wifi "$profile/features-selected";then
+   printf '0\n' > "$state/enabled"
+   echo 'Wi-Fi was not selected during installation' >&2;exit 3
+  fi
+  config=$2;power_save=${3:-on}
+  case "$config" in /*) ;; *) exit 2;;esac
+  [ -r "$config" ] || exit 3
+  case "$power_save" in on|off) ;; *) exit 2;;esac
+  printf '%s\n' "$$" > "$state/service.pid"
+  printf '%s\n' "$config" > "$state/config-path"
+  printf '%s\n' "$power_save" > "$state/power-save"
+  printf '1\n' > "$state/enabled"
+  interface=$(cat "$state/interface" 2>/dev/null || true)
+  case "$interface" in ''|lp-link|*[!a-zA-Z0-9_.:-]*) interface=;;esac
+  if [ -n "$interface" ] && [ ! -d "/sys/class/net/$interface/phy80211" ];then interface=;fi
+  while [ -z "$interface" ];do
+   for node in /sys/class/net/*;do
+    [ -d "$node/phy80211" ] || continue
+    [ "${node##*/}" != lp-link ] || continue
+    interface=${node##*/};break
+   done
+   [ -n "$interface" ] || sleep 1
+  done
+  printf '%s\n' "$interface" > "$state/interface"
+  rfkill unblock wifi || true
+  ip link set "$interface" up
+  iw dev "$interface" set power_save "$power_save" || true
+  wpa_supplicant -D nl80211 -i "$interface" -c "$config" -O "$state/wpa" -f "$state/wpa.log" &
+  echo $! > "$state/wpa.pid"
+  exec udhcpc -f -i "$interface" -s /usr/libexec/minpocket-network/dhcp-hook -p "$state/dhcp.pid" -t 5 -T 3 -A 5;;
+ stop)
+  printf '0\n' > "$state/enabled"
+  pids=
+  for service in service dhcp wpa;do
+   if [ -r "$state/$service.pid" ];then
+    pid=$(cat "$state/$service.pid")
+    case "$pid" in ''|*[!0-9]*) ;; *) [ "$pid" != "$$" ] || exit 3;kill "$pid" 2>/dev/null || true;pids="$pids $pid";;esac
+   fi
+   rm -f "$state/$service.pid"
+  done
+  for pid in $pids;do
+   n=0
+   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 60 ];do
+    [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || true)" != Z ] || break
+    n=$((n+1));sleep .05
+   done
+  done;;
+ *) echo 'Usage: launchpad-network start CONFIG [on|off] | stop | resume | release-address' >&2;exit 2;;
+esac

@@ -1,6 +1,14 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+auth_file=${MP_SCREENSCRAPER_AUTH_FILE:-}
+set --
+if [ -n "$auth_file" ]; then
+    python3 "$root/scripts/screenscraper-auth.py" check "$auth_file"
+    auth_file=$(CDPATH= cd -- "$(dirname -- "$auth_file")" && pwd)/$(basename -- "$auth_file")
+    set -- -v "$auth_file:/run/minpocket-screenscraper.env:ro" \
+        -e MP_SCREENSCRAPER_AUTH_FILE=/run/minpocket-screenscraper.env
+fi
 version=2025.02.19
 work="$root/build/buildroot"
 mkdir -p "$work/downloads"
@@ -21,16 +29,20 @@ fi
 verify "$archive"
 docker build -t minpocket-source-builder:bookworm -f "$root/production/Dockerfile" "$root/production"
 docker run --rm -e BUILDROOT_VERSION="$version" -v "$root:/src:ro" -v "$work:/work" \
- minpocket-source-builder:bookworm sh -ec '
+ "$@" minpocket-source-builder:bookworm sh -ec '
  if [ ! -f /work/source/Makefile ]; then
   mkdir -p /work/source
   tar -xJf "/work/downloads/buildroot-$BUILDROOT_VERSION.tar.xz" --strip-components=1 -C /work/source
  fi
  make -C /work/source O=/work/output BR2_EXTERNAL=/src/production minpocket_mp1_defconfig
+ make -C /work/source O=/work/output minpocket-launcher-dirclean
  make -C /work/source O=/work/output -j"$(nproc)"
  test -x /work/output/target/sbin/minpocket-launcher
- test "$(readlink /work/output/target/init)" = sbin/minpocket-launcher
- test ! -e /work/output/target/bin/sh
- test ! -e /work/output/target/bin/busybox
+ test -x /work/output/target/sbin/minpocket-init
+ test "$(readlink /work/output/target/init)" = sbin/minpocket-init
+ test "$(ls /work/output/target/usr/share/minpocket/fonts/*.ttf | wc -l)" = 5
+ test "$(ls /work/output/target/usr/share/minpocket/icons/*.mpi | wc -l)" = 4
+ test -s /work/output/target/usr/share/minpocket-themes/0.mpt
+ test -s /work/output/target/usr/share/minpocket/licenses/inter-OFL.txt
  '
 printf 'Userspace archive: %s/output/images/rootfs.cpio.gz\n' "$work"

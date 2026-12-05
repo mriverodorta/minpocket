@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "org.example.library-worker",
+  "name": "Library Worker",
+  "version": "1.0.0",
+  "target": "minpocket-aarch64-musl-v1",
+  "kind": "service",
+  "entry": {"path": "worker.py", "args": ["--watch"], "cwd": ".", "interpreter": "python3.12:python3"},
+  "requires": {"base": 1, "python3.12": 1},
+  "background": true
+}

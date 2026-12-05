@@ -1,0 +1,798 @@
+{
+  "format": 1,
+  "id": 2,
+  "name": "Paper",
+  "colors": {
+    "background": "#eeeae1",
+    "panel": "#fbf8f1",
+    "text": "#252c36",
+    "muted": "#596576",
+    "accent": "#245ca6",
+    "focus_bg": "#245ca6",
+    "focus_text": "#ffffff",
+    "selected": "#dce7f4",
+    "border": "#bac3cd",
+    "track": "#d1d7df",
+    "recess": "#dfe3e8",
+    "disabled": "#7b8592",
+    "success": "#286542",
+    "warning": "#8b5c13",
+    "danger": "#aa213d",
+    "title": "#245ca6",
+    "scrim": "#374451",
+    "stripe": "#e5e9ef",
+    "surface": "#e0e5eb",
+    "light": "#ffffff",
+    "shadow": "#c9cfd8",
+    "graph_line": "#9aabba",
+    "graph_trace": "#537fb3",
+    "input_bg": "#f7f9fc"
+  },
+  "metrics": {
+    "home_layout": 2,
+    "workspace_rail": 56,
+    "workspace_menu": 252,
+    "workspace_top": 80,
+    "workspace_row": 44,
+    "workspace_gap": 6,
+    "workspace_pad": 12,
+    "corner": 4,
+    "app_columns": 2,
+    "app_gap": 44,
+    "content_inset": 28,
+    "form_row": 64,
+    "form_pad": 32,
+    "panel_pad": 24,
+    "card_gap": 16,
+    "home_columns": 2,
+    "home_text_width": 48,
+    "header_height": 48
+  },
+  "recommended": {
+    "font": 2,
+    "icons": 2
+  },
+  "screens": {
+    "home": {
+      "focus": "games",
+      "root": {
+        "type": "column",
+        "id": "homeRoot",
+        "padding": [
+          16,
+          16,
+          68,
+          18
+        ],
+        "gap": 16,
+        "children": [
+          {
+            "type": "row",
+            "id": "paperHeading",
+            "height": 48,
+            "gap": 16,
+            "children": [
+              {
+                "type": "image",
+                "id": "paperHomeBrand",
+                "bind": "shell.brand",
+                "fit": "contain",
+                "width": 32,
+                "height": 31
+              },
+              {
+                "type": "text",
+                "id": "paperLibraryTitle",
+                "text": "Library",
+                "width": "grow",
+                "height": 44,
+                "font": 30,
+                "lines": 1,
+                "align_y": "center"
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "id": "paperBody",
+            "gap": 12,
+            "children": [
+              {
+                "type": "collection",
+                "id": "homeNav",
+                "bind": "shell.navigation",
+                "columns": 1,
+                "rows": 8,
+                "scroll": "follow",
+                "width": 200,
+                "gap": 2,
+                "on": {
+                  "accept": "item.action",
+                  "back": "focus:games"
+                },
+                "navigation": {
+                  "right": {
+                    "target": "games",
+                    "when": "always"
+                  },
+                  "left": "none",
+                  "up": "none",
+                  "down": "none"
+                },
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "paperIndexItem",
+                    "gap": 10,
+                    "padding": 8,
+                    "align_x": "center",
+                    "align_y": "center",
+                    "focus_background": "focus_bg",
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "paperIndexIcon",
+                        "bind": "item.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "focus_color": "focus_text"
+                      },
+                      {
+                        "type": "text",
+                        "id": "paperIndexLabel",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 19,
+                        "lines": 1,
+                        "align_y": "center",
+                        "text_align": "start",
+                        "focus_color": "focus_text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "spacer",
+                "id": "paperDivider",
+                "width": 1,
+                "height": "grow",
+                "background": "border"
+              },
+              {
+                "type": "collection",
+                "id": "games",
+                "bind": "home.games",
+                "columns": 1,
+                "rows": 8,
+                "scroll": "follow",
+                "gap": 2,
+                "on": {
+                  "accept": "item.action",
+                  "back": "focus:homeNav"
+                },
+                "navigation": {
+                  "left": {
+                    "target": "homeNav",
+                    "when": "always"
+                  },
+                  "right": {
+                    "target": "none",
+                    "when": "always"
+                  },
+                  "up": "none",
+                  "down": "none"
+                },
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "paperGame",
+                    "padding": 8,
+                    "gap": 12,
+                    "width": "grow",
+                    "height": "grow",
+                    "focus_background": "focus_bg",
+                    "children": [
+                      {
+                        "type": "image",
+                        "id": "paperGameThumb",
+                        "bind": "item.image",
+                        "fit": "contain",
+                        "width": 70,
+                        "height": "grow"
+                      },
+                      {
+                        "type": "text",
+                        "id": "paperGameName",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 23,
+                        "lines": 1,
+                        "align_y": "center",
+                        "focus_color": "focus_text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "column",
+                "id": "paperDetails",
+                "width": 286,
+                "gap": 14,
+                "padding": 14,
+                "background": "panel",
+                "children": [
+                  {
+                    "type": "text",
+                    "id": "paperSelectedTitle",
+                    "bind": "home.selected.title",
+                    "width": "grow",
+                    "height": 94,
+                    "font": 29,
+                    "lines": 2,
+                    "color": "title"
+                  },
+                  {
+                    "type": "text",
+                    "id": "paperSelectedMetadata",
+                    "bind": "home.selected.metadata",
+                    "width": "grow",
+                    "height": 54,
+                    "font": 18,
+                    "lines": 2,
+                    "color": "accent"
+                  },
+                  {
+                    "type": "image",
+                    "id": "paperSelectedImage",
+                    "bind": "home.selected.image",
+                    "fit": "contain",
+                    "width": "grow",
+                    "height": 190
+                  },
+                  {
+                    "type": "text",
+                    "id": "paperSelectedDescription",
+                    "bind": "home.selected.description",
+                    "width": "grow",
+                    "height": "grow",
+                    "font": 20,
+                    "lines": 4,
+                    "color": "muted"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "preload",
+            "id": "warm_home_0",
+            "bind": "shell.navigation",
+            "columns": 8,
+            "wrap": true,
+            "children": [
+              {
+                "type": "text",
+                "bind": "item.title",
+                "font": 19,
+                "lines": 1,
+                "text_align": "start",
+                "align_y": "center",
+                "id": "warm_paperIndexLabel_0",
+                "width": 142,
+                "height": 54
+              }
+            ]
+          },
+          {
+            "type": "preload",
+            "id": "warm_home_1",
+            "bind": "home.games",
+            "columns": 2,
+            "wrap": false,
+            "children": [
+              {
+                "type": "image",
+                "bind": "item.image",
+                "id": "warm_paperGameThumb_0",
+                "width": 70,
+                "height": 54
+              },
+              {
+                "type": "text",
+                "bind": "item.title",
+                "font": 29,
+                "lines": 2,
+                "id": "warm_paperSelectedTitle_0",
+                "width": 258,
+                "height": 94
+              },
+              {
+                "type": "text",
+                "bind": "item.metadata",
+                "font": 18,
+                "lines": 2,
+                "id": "warm_paperSelectedMetadata_0",
+                "width": 258,
+                "height": 54
+              },
+              {
+                "type": "image",
+                "bind": "item.image",
+                "id": "warm_paperSelectedImage_0",
+                "width": 258,
+                "height": 190
+              },
+              {
+                "type": "text",
+                "bind": "item.description",
+                "font": 20,
+                "lines": 4,
+                "id": "warm_paperSelectedDescription_0",
+                "width": 258,
+                "height": 162
+              }
+            ]
+          },
+          {
+            "type": "preload",
+            "id": "warm_home_2",
+            "bind": "home.games",
+            "columns": 8,
+            "wrap": false,
+            "children": [
+              {
+                "type": "text",
+                "bind": "item.title",
+                "font": 23,
+                "lines": 1,
+                "align_y": "center",
+                "id": "warm_paperGameName_0",
+                "width": 307,
+                "height": 54
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "settings": {
+      "focus": "settingsNav",
+      "root": {
+        "type": "column",
+        "id": "settingsRoot",
+        "children": [
+          {
+            "type": "row",
+            "id": "settingsHeader",
+            "height": 48,
+            "gap": 18,
+            "align_y": "center",
+            "padding": [
+              14,
+              380,
+              0,
+              0
+            ],
+            "children": [
+              {
+                "type": "image",
+                "id": "settingsBrand",
+                "bind": "settings.brand",
+                "fit": "contain",
+                "width": 32,
+                "height": 31
+              },
+              {
+                "type": "text",
+                "id": "settingsTitle",
+                "bind": "settings.title",
+                "width": "grow",
+                "height": 40,
+                "font": 30,
+                "align_y": "center",
+                "lines": 1
+              }
+            ]
+          },
+          {
+            "type": "spacer",
+            "id": "settingsTopGap",
+            "height": 24,
+            "width": "grow"
+          },
+          {
+            "type": "row",
+            "id": "settingsContent",
+            "gap": 16,
+            "padding": [
+              8,
+              8,
+              0,
+              0
+            ],
+            "children": [
+              {
+                "type": "collection",
+                "id": "settingsNav",
+                "bind": "settings.categories",
+                "columns": 1,
+                "rows": 12,
+                "scroll": "follow",
+                "gap": 2,
+                "on": {
+                  "accept": "item.action",
+                  "back": "settings.close"
+                },
+                "width": 250,
+                "height": "grow",
+                "navigation": {
+                  "right": {
+                    "target": "settingsRows",
+                    "when": "always"
+                  },
+                  "left": "none",
+                  "up": "none",
+                  "down": "none"
+                },
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "settingsCategory",
+                    "padding": [
+                      8,
+                      8,
+                      2,
+                      2
+                    ],
+                    "gap": 10,
+                    "align_y": "center",
+                    "align_x": "start",
+                    "background": "background",
+                    "focus_background": "focus_bg",
+                    "radius": 0,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "settingsCategoryIcon",
+                        "bind": "item.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "color": "muted",
+                        "focus_color": "focus_text"
+                      },
+                      {
+                        "type": "text",
+                        "id": "settingsCategoryLabel",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 21,
+                        "lines": 1,
+                        "align_y": "center",
+                        "text_align": "start",
+                        "focus_color": "focus_text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "spacer",
+                "id": "settingsDivider",
+                "width": 1,
+                "height": "grow",
+                "background": "border"
+              },
+              {
+                "type": "column",
+                "id": "settingsPane",
+                "gap": 8,
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "settingsSection",
+                    "height": 48,
+                    "gap": 12,
+                    "align_y": "center",
+                    "padding": [
+                      8,
+                      8,
+                      0,
+                      0
+                    ],
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "settingsSectionIcon",
+                        "bind": "settings.section.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "color": "title"
+                      },
+                      {
+                        "type": "text",
+                        "id": "settingsSectionTitle",
+                        "bind": "settings.section",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 28,
+                        "color": "title",
+                        "align_y": "center",
+                        "lines": 1
+                      }
+                    ]
+                  },
+                  {
+                    "type": "collection",
+                    "id": "settingsRows",
+                    "bind": "settings.rows",
+                    "columns": 1,
+                    "rows": 9,
+                    "scroll": "follow",
+                    "gap": 6,
+                    "edit": true,
+                    "on": {
+                      "accept": "item.action",
+                      "back": "$workspace.back"
+                    },
+                    "navigation": {
+                      "up": "none",
+                      "down": "none"
+                    },
+                    "children": [
+                      {
+                        "type": "setting",
+                        "id": "settingsRow",
+                        "bind": "item.setting",
+                        "width": "grow",
+                        "height": 55
+                      }
+                    ],
+                    "fit_rows": true
+                  },
+                  {
+                    "type": "text",
+                    "id": "settingsFooter",
+                    "bind": "settings.footer",
+                    "width": "grow",
+                    "visible": "settings.footer",
+                    "height": 72,
+                    "font": 19,
+                    "lines": 3,
+                    "color": "danger"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "id": "settingsFooterBar",
+            "height": 48,
+            "align_x": "end",
+            "align_y": "end",
+            "padding": [
+              6,
+              6,
+              0,
+              6
+            ],
+            "children": [
+              {
+                "type": "collection",
+                "id": "settingsHints",
+                "bind": "settings.hints",
+                "focus": false,
+                "width": 550,
+                "height": 32,
+                "columns": 3,
+                "rows": 1,
+                "gap": 10,
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "settingsHint",
+                    "align_y": "center",
+                    "gap": 8,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "settingsHintIcon",
+                        "bind": "item.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "color": "muted"
+                      },
+                      {
+                        "type": "text",
+                        "id": "settingsHintLabel",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 21,
+                        "align_y": "center",
+                        "color": "muted",
+                        "lines": 1
+                      }
+                    ]
+                  }
+                ],
+                "visible": "settings.hints.enabled"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "apps": {
+      "focus": "appsItems",
+      "root": {
+        "type": "column",
+        "id": "appsRoot",
+        "padding": [
+          24,
+          24,
+          68,
+          18
+        ],
+        "gap": 18,
+        "children": [
+          {
+            "type": "row",
+            "id": "appsHeader",
+            "height": 48,
+            "gap": 16,
+            "align_y": "center",
+            "children": [
+              {
+                "type": "image",
+                "id": "appsBrand",
+                "bind": "shell.brand",
+                "fit": "contain",
+                "width": 32,
+                "height": 31
+              },
+              {
+                "type": "text",
+                "id": "appsHeading",
+                "text": "Apps",
+                "width": "grow",
+                "height": 48,
+                "font": 32,
+                "align_y": "center",
+                "lines": 1
+              },
+              {
+                "type": "button",
+                "id": "appsClose",
+                "text": "Home",
+                "font": 25,
+                "lines": 1,
+                "focus_background": "focus_bg",
+                "focus_color": "focus_text",
+                "on": {
+                  "accept": "apps.close",
+                  "back": "apps.close"
+                },
+                "width": 100,
+                "height": 44,
+                "navigation": {
+                  "down": {
+                    "target": "appsItems",
+                    "when": "always"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "id": "appsEmpty",
+            "bind": "apps.empty",
+            "width": "grow",
+            "visible": "apps.empty",
+            "height": 60,
+            "font": 25
+          },
+          {
+            "type": "collection",
+            "id": "appsItems",
+            "bind": "apps.items",
+            "columns": 1,
+            "rows": 7,
+            "scroll": "follow",
+            "gap": 18,
+            "on": {
+              "accept": "item.action",
+              "back": "apps.close"
+            },
+            "navigation": {
+              "up": "appsClose"
+            },
+            "children": [
+              {
+                "type": "row",
+                "id": "paperApp",
+                "width": "grow",
+                "height": "grow",
+                "padding": 8,
+                "gap": 24,
+                "focus_background": "focus_bg",
+                "children": [
+                  {
+                    "type": "image",
+                    "id": "paperAppArt",
+                    "bind": "item.image",
+                    "fit": "contain",
+                    "width": 116,
+                    "height": "grow"
+                  },
+                  {
+                    "type": "text",
+                    "id": "paperAppName",
+                    "bind": "item.title",
+                    "width": "grow",
+                    "height": "grow",
+                    "font": 26,
+                    "lines": 1,
+                    "align_y": "center",
+                    "focus_color": "focus_text"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "id": "appsHints",
+            "height": 40,
+            "align_x": "end",
+            "gap": 10,
+            "children": [
+              {
+                "type": "icon",
+                "id": "appsConfirm",
+                "bind": "apps.confirm",
+                "width": 32,
+                "height": 32,
+                "fit": "contain"
+              },
+              {
+                "type": "text",
+                "id": "appsOpen",
+                "text": "Open",
+                "width": 100,
+                "height": 36,
+                "align_y": "center"
+              },
+              {
+                "type": "icon",
+                "id": "appsBack",
+                "bind": "apps.back",
+                "width": 32,
+                "height": 32,
+                "fit": "contain"
+              },
+              {
+                "type": "text",
+                "id": "appsBackLabel",
+                "text": "Back",
+                "width": 100,
+                "height": 36,
+                "align_y": "center"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

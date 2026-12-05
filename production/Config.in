@@ -1,1 +1,5 @@
 source "$BR2_EXTERNAL_MINPOCKET_PATH/package/minpocket-launcher/Config.in"
+
+source "$BR2_EXTERNAL_MINPOCKET_PATH/package/minpocket-scraper/Config.in"
+
+source "$BR2_EXTERNAL_MINPOCKET_PATH/package/minpocket-app-platform/Config.in"

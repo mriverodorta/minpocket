@@ -1,0 +1,148 @@
+{
+  "format": "minpocket.screen",
+  "version": 1,
+  "id": "template.sidebar",
+  "registry": "minpocket.core",
+  "registry_version": 1,
+  "viewport": {
+    "width": 960,
+    "height": 720
+  },
+  "tokens": {
+    "colors.surface": "#24283b",
+    "colors.text": "#c0caf5",
+    "colors.accent": "#7dcfff",
+    "colors.panel": "#414868"
+  },
+  "root": {
+    "id": "screen",
+    "component": "container",
+    "version": 1,
+    "layout": {
+      "flow": "row",
+      "width": {
+        "percent": 100
+      },
+      "height": {
+        "percent": 100
+      }
+    },
+    "style": {
+      "background": "$colors.surface",
+      "background_alpha": 255
+    },
+    "children": [
+      {
+        "id": "sidebar",
+        "component": "container",
+        "version": 1,
+        "layout": {
+          "width": 60,
+          "height": {
+            "percent": 100
+          },
+          "padding": {
+            "top": 64,
+            "left": 10,
+            "right": 10
+          },
+          "gap": 32
+        },
+        "children": [
+          {
+            "id": "home",
+            "component": "button",
+            "version": 1,
+            "props": {
+              "text": "H"
+            },
+            "actions": {
+              "activate": "navigation.home"
+            },
+            "navigation": {
+              "right": "primary"
+            }
+          },
+          {
+            "id": "apps",
+            "component": "button",
+            "version": 1,
+            "props": {
+              "text": "A"
+            },
+            "actions": {
+              "activate": "navigation.apps"
+            }
+          }
+        ]
+      },
+      {
+        "id": "content",
+        "component": "container",
+        "version": 1,
+        "layout": {
+          "flow": "column",
+          "grow": 1,
+          "padding": {
+            "top": 32,
+            "right": 32,
+            "bottom": 32,
+            "left": 32
+          },
+          "gap": 20
+        },
+        "children": [
+          {
+            "id": "title",
+            "component": "text",
+            "version": 1,
+            "props": {
+              "text": "Screen title",
+              "font_size": 36,
+              "color": "$colors.text",
+              "max_lines": 2
+            },
+            "bindings": {
+              "text": "screen.title"
+            }
+          },
+          {
+            "id": "description",
+            "component": "text",
+            "version": 1,
+            "props": {
+              "text": "Place framework components inside this container.",
+              "max_lines": 4
+            }
+          },
+          {
+            "id": "primary",
+            "component": "button",
+            "version": 1,
+            "props": {
+              "text": "Primary action",
+              "color": "$colors.accent"
+            },
+            "layout": {
+              "padding": {
+                "top": 12,
+                "right": 16,
+                "bottom": 12,
+                "left": 16
+              }
+            },
+            "style": {
+              "background": "$colors.panel",
+              "background_alpha": 255
+            },
+            "actions": {
+              "activate": "screen.primary",
+              "back": "navigation.back"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "initial_focus": "primary"
+}

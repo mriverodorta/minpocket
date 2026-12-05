@@ -2,107 +2,29 @@
 #define _GNU_SOURCE
 #include "status.h"
 #include "boot-profile.h"
+#include "dev-network.h"
+#include "system-settings.h"
+#include "library-paths.h"
+#include "storage-layout.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <time.h>
 #include <glob.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <sys/klog.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
-#define RUN "/run/minpocket-dev"
-#define ROOT RUN "/root"
-#define DATA_ROOT ROOT "/opt/minpocket-data"
-
-/* This child uses a separate musl root. The network runtime uses glibc. */
-static void start_data_setup(void)
-{
-    if (fork() != 0)
-        return;
-    if (mount("/dev", DATA_ROOT "/dev", NULL, MS_BIND, NULL) ||
-        mount("/proc", DATA_ROOT "/proc", NULL, MS_BIND, NULL) ||
-        mount("/sys", DATA_ROOT "/sys", NULL, MS_BIND, NULL) ||
-        mount("/run", DATA_ROOT "/run", NULL, MS_BIND, NULL) ||
-        chroot(DATA_ROOT) || chdir("/")) {
-        perror("mount deferred Data tools");
-        _exit(1);
-    }
-    execl("/sbin/minpocket-data", "minpocket-data", (char *)NULL);
-    perror("execute deferred Data tools");
-    _exit(127);
-}
-
-static int write_setting(const char *path, const char *value)
-{
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
-    if (fd < 0)
-        return -1;
-    size_t size = strlen(value);
-    ssize_t written = write(fd, value, size);
-    int error = written < 0 ? errno : EIO;
-    close(fd);
-    if (written == (ssize_t)size)
-        return 0;
-    errno = error;
-    return -1;
-}
-
-static int bind_platform_driver(const char *driver, const char *device)
-{
-    char bind[256], value[128], actual[256], expected[256];
-    int count = snprintf(value, sizeof value, "%s\n", device);
-    if (count < 0 || count >= (int)sizeof value) {
-        errno = ENAMETOOLONG;
-        return -1;
-    }
-    snprintf(bind, sizeof bind, "/sys/bus/platform/drivers/%s/bind", driver);
-    for (unsigned attempt = 0; attempt < 100; ++attempt) {
-        if (!write_setting(bind, value))
-            return 0;
-        int error = errno;
-        if (error == EBUSY) {
-            struct stat bound, wanted;
-            snprintf(actual, sizeof actual, "/sys/bus/platform/devices/%s/driver", device);
-            snprintf(expected, sizeof expected, "/sys/bus/platform/drivers/%s", driver);
-            /* bind_store holds the device lock. EBUSY can mean automatic probing
-             * won the race after we enabled post-frame readiness. */
-            if (!stat(actual, &bound) && !stat(expected, &wanted) &&
-                bound.st_dev == wanted.st_dev && bound.st_ino == wanted.st_ino) {
-                fprintf(stderr, "%s already bound to %s; continuing Wi-Fi startup\n",
-                        device, driver);
-                return 0;
-            }
-        }
-        /* The driver core maps a temporary supplier deferral to EAGAIN.
-         * Retry only after that response, never delay a successful fast path. */
-        if (error == EAGAIN && attempt + 1 < 100) {
-            usleep(50000);
-            continue;
-        }
-        errno = error;
-        return -1;
-    }
-    errno = EAGAIN;
-    return -1;
-}
-
-static void set_status(const char *stage)
-{
-    mp1_write_status(RUN "/status", stage);
-}
-
-static void fail_status(const char *stage)
-{
-    int error = errno;
-    char status[64];
-    snprintf(status, sizeof status, "%s ERROR %d", stage, error);
-    set_status(status);
-    _exit(1);
-}
+#define RUN MP_SYSTEM_RUN
 
 void mp1_counter_sample(uint64_t *counter, uint64_t *frequency)
 {
@@ -116,26 +38,6 @@ void mp1_counter_sample(uint64_t *counter, uint64_t *frequency)
 #endif
 }
 
-int mp1_start_late_drivers(void)
-{
-    return write_setting("/proc/minpocket_second_refresh", "2");
-}
-
-int mp1_sd_start(void)
-{
-    uint64_t start = mp1_boot_ns();
-    if (write_setting("/sys/module/dw_mmc_rockchip/parameters/minpocket_sd_ready", "1\n") ||
-        bind_platform_driver("dwmmc_rockchip", "fe2b0000.mmc"))
-        return -1;
-    char report[160];
-    snprintf(report, sizeof report, "Linux SD bind start us=%llu end us=%llu duration us=%llu",
-             (unsigned long long)(start / 1000),
-             (unsigned long long)(mp1_boot_ns() / 1000),
-             (unsigned long long)((mp1_boot_ns() - start) / 1000));
-    mp1_write_status("/run/minpocket-sd-profile", report);
-    return 0;
-}
-
 void mp1_launcher_report(const struct mp1_boot_profile *p, const struct mp1_display_profile *d)
 {
     FILE *file = fopen("/run/minpocket-launcher-profile", "w");
@@ -145,12 +47,12 @@ void mp1_launcher_report(const struct mp1_boot_profile *p, const struct mp1_disp
         (unsigned long long)(((b) - (a)) / 1000))
     fprintf(file, "Launcher entry us=%llu\n", (unsigned long long)(p->entry / 1000));
     PHASE("Devtmpfs mount", p->entry, p->devtmpfs);
-    PHASE("Saved Home load and decode", p->devtmpfs, p->home_ready);
-    PHASE("DRM open and first buffer", p->home_ready, p->drm_ready);
-    PHASE("Draw first menu", p->drm_ready, p->drawn);
+    PHASE("Saved Home load and decode", p->home_start, p->home_ready);
+    PHASE("DRM open and first buffer", p->drm_start, p->drm_ready);
+    PHASE("Draw first menu", p->draw_start, p->drawn);
     PHASE("First modeset", p->drawn, p->modeset);
     PHASE("Confirm first refresh", p->modeset, p->refresh);
-    PHASE("Post-first CPU boost release", p->refresh, p->boost_released);
+    PHASE("Post-first CPU boost handling", p->refresh, p->boost_released);
     PHASE("Wait second refresh", p->boost_released, p->second_refresh);
     PHASE("Post-second proc sysfs and hostname", p->second_refresh, p->interfaces);
     PHASE("Launcher total", p->entry, p->refresh);
@@ -167,61 +69,129 @@ void mp1_launcher_report(const struct mp1_boot_profile *p, const struct mp1_disp
     fclose(file);
 }
 
-void mp1_dev_status(char *status, size_t size)
-{
-    snprintf(status, size, "WAITING FOR SECOND REFRESH");
-    FILE *file = fopen(RUN "/status", "r");
-    if (!file)
-        return;
-    if (fgets(status, size, file))
-        status[strcspn(status, "\r\n")] = 0;
-    fclose(file);
+static int dev_network_address(char address[INET_ADDRSTRLEN]);
 
-    if (strcmp(status, "WAITING FOR WIFI ADDRESS"))
+void mp1_dev_network_read(struct mp1_dev_network *network)
+{
+    *network = (struct mp1_dev_network){0};
+    FILE *file = fopen(RUN "/network-state", "r");
+    if (!file) {
+        /* Keep saved switches visible when the controller fails. No invented
+         * Running status; requests still use the FIFO and report failures. */
+        if(!mp_setting_read(MP_DATA_ROOT MP_DATA_SETTINGS,MP_SETTING_SSH,&network->ssh)){
+            network->available=1;
+            (void)mp_setting_read(MP_DATA_ROOT MP_DATA_SETTINGS,MP_SETTING_WIFI,&network->wifi);
+            network->wifi_sleep_available=!mp_setting_read(MP_DATA_ROOT MP_DATA_SETTINGS,MP_SETTING_WIFI_SLEEP,&network->wifi_sleep);
+            network->wifi_sleep_applied=-1;
+            snprintf(network->ssh_error,sizeof network->ssh_error,"Network service is unavailable. SSH cannot be started.");
+            if(network->wifi)dev_network_address(network->address);
+        }
         return;
-    file = fopen("/run/launchpad/network/address", "r");
-    if (!file)
-        return;
-    char address[INET_ADDRSTRLEN];
-    struct in_addr parsed;
-    if (fscanf(file, "%15s", address) == 1 && inet_pton(AF_INET, address, &parsed) == 1)
-        snprintf(status, size, "SSH %s", address);
+    }
+    int wifi, ssh, ssh_running,sleep=0,applied=-1;char line[512];
+    int fields=fgets(line,sizeof line,file)?sscanf(line,"%d %d %d %d %d",&wifi,&ssh,&ssh_running,&sleep,&applied):0;
+    if(fields==5){
+        if(fgets(network->ssh_error,sizeof network->ssh_error,file))network->ssh_error[strcspn(network->ssh_error,"\r\n")]=0;
+        if(fgets(network->wifi_sleep_error,sizeof network->wifi_sleep_error,file))network->wifi_sleep_error[strcspn(network->wifi_sleep_error,"\r\n")]=0;
+    }
     fclose(file);
+    if ((fields != 3&&fields != 5) || (wifi != 0 && wifi != 1) || (ssh != 0 && ssh != 1) ||
+        (ssh_running != 0 && ssh_running != 1))
+        return;
+    network->available = 1;
+    network->wifi = wifi;
+    network->ssh = ssh;
+    network->ssh_running = ssh_running;
+    network->wifi_sleep_available=fields==5&&(sleep==0||sleep==1)&&applied>=-1&&applied<=1;
+    network->wifi_sleep=sleep;network->wifi_sleep_applied=applied;
+    for(char *p=network->ssh_error;*p;p++)if((unsigned char)*p<32)*p=' ';
+    for(char *p=network->wifi_sleep_error;*p;p++)if((unsigned char)*p<32)*p=' ';
+    if (wifi)
+        dev_network_address(network->address);
 }
 
-static int mount_runtime(void)
+static int dev_network_address(char address[INET_ADDRSTRLEN])
 {
-    const char *pattern = "/sys/bus/platform/devices/fe2b0000.mmc/mmc_host/"
-                          "mmc*/mmc*:*/block/mmcblk*/mmcblk*p3";
-    for (unsigned i = 0; i < 50; ++i) {
-        glob_t parts = {0};
-        if (!glob(pattern, 0, NULL, &parts) && parts.gl_pathc == 1) {
-            char path[1024], device[64];
-            const char *part = parts.gl_pathv[0];
-            int length = snprintf(path, sizeof path, "%s/uevent", part);
-            snprintf(device, sizeof device, "/dev/%s", strrchr(part, '/') + 1);
-            FILE *info = length < (int)sizeof path ? fopen(path, "r") : NULL;
-            int matches = 0;
-            if (info) {
-                while (fgets(path, sizeof path, info))
-                    if (!strcmp(path, "PARTNAME=minpocket-dev\n"))
-                        matches = 1;
-                fclose(info);
-            }
-            if (matches && !mount(device, ROOT, "ext4", MS_RDONLY | MS_NOSUID | MS_NODEV, NULL)) {
-                globfree(&parts);
-                return 0;
-            }
-        }
-        globfree(&parts);
-        usleep(100000);
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return 0;
+    struct ifreq request = {.ifr_name = "wlan0"};
+    int present = !ioctl(fd, SIOCGIFADDR, &request);
+    if (present && address) {
+        struct sockaddr_in value;
+        memcpy(&value, &request.ifr_addr, sizeof value);
+        inet_ntop(AF_INET, &value.sin_addr, address, INET_ADDRSTRLEN);
     }
+    close(fd);
+    return present;
+}
+
+int mp1_dev_network_ready(void)
+{
+    return dev_network_address(NULL);
+}
+
+static int dev_network_request(const char *command)
+{
+    int fd = open(RUN "/network-control", O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    struct stat info;
+    size_t size = strlen(command);
+    int ok = !fstat(fd, &info) && S_ISFIFO(info.st_mode) && write(fd, command, size) == (ssize_t)size;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+int mp1_dev_network_set(int ssh, int enabled)
+{
+    const char *command = ssh ? (enabled ? "ssh on\n" : "ssh off\n")
+                              : (enabled ? "wifi on\n" : "wifi off\n");
+    return dev_network_request(command);
+}
+
+int mp1_dev_network_link(int ready)
+{
+    return dev_network_request(ready ? "link up\n" : "link down\n");
+}
+
+int mp1_dev_network_sleep_set(int enabled)
+{return dev_network_request(enabled?"wifi-sleep on\n":"wifi-sleep off\n");}
+
+int mp1_dev_network_suspend(void)
+{
+    const char *path = RUN "/network-suspend-ready";
+    if (access(RUN "/network-control", F_OK) && errno == ENOENT)
+        return 0;
+    char command[48];
+    unsigned long long token = (unsigned long long)mp1_boot_ns();
+    snprintf(command, sizeof command, "suspend %llu\n", token);
+    if (dev_network_request(command))
+        return -1;
+    const struct timespec pause = {.tv_nsec = 10000000};
+    for (unsigned attempt = 0; attempt < 50; ++attempt) {
+        FILE *file = fopen(path, "r");
+        if (file) {
+            unsigned long long received;
+            int fields = fscanf(file, "%llu", &received);
+            fclose(file);
+            if (fields == 1 && received == token)
+                return 0;
+        }
+        nanosleep(&pause, NULL);
+    }
+    errno = ETIMEDOUT;
     return -1;
+}
+
+void mp1_dev_network_wake(void)
+{
+    (void)dev_network_request("wake\n");
 }
 
 static void report_refresh(const struct mp1_boot_profile *profile)
 {
-    FILE *report = fopen(RUN "/boot-report", "w");
+    FILE *report = fopen("/run/minpocket-boot-report", "w");
     if (!report)
         return;
     uint64_t counter = profile->first_counter, frequency = profile->frequency;
@@ -250,58 +220,26 @@ static void report_refresh(const struct mp1_boot_profile *profile)
     fclose(report);
 }
 
-void mp1_dev_start(const struct mp1_boot_profile *profile, const struct mp1_display_profile *display)
+void mp1_boot_reports(const struct mp1_boot_profile *profile, const struct mp1_display_profile *display)
 {
-    pid_t child = fork();
-    if (child != 0)
+    if (fork() != 0)
         return;
-
-    umask(077);
-    if (mkdir(RUN, 0700))
-        _exit(1);
     report_refresh(profile);
     mp1_launcher_report(profile, display);
-    int log = open(RUN "/startup.log", O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-    if (log >= 0) {
-        dup2(log, STDOUT_FILENO);
-        dup2(log, STDERR_FILENO);
-        close(log);
-    }
-    if (mp1_start_late_drivers())
-        perror("start deferred MP1 drivers");
-    set_status("STARTING SD HOST");
-    if (mp1_sd_start())
-        fail_status("SD HOST");
-    set_status("MOUNTING SD RUNTIME");
-    if (mkdir(ROOT, 0700))
-        fail_status("SD RUNTIME DIRECTORY");
-    if (mount_runtime()) {
-        set_status("SD RUNTIME MOUNT FAILED");
-        _exit(1);
-    }
+    _exit(0);
+}
 
-    start_data_setup();
-    set_status("STARTING WIFI HARDWARE");
-    if (write_setting("/sys/module/firmware_class/parameters/path", ROOT "/lib/firmware"))
-        fail_status("WIFI FIRMWARE PATH");
-    if (write_setting("/sys/module/pwrseq_simple/parameters/minpocket_wifi_ready", "1\n") ||
-        bind_platform_driver("pwrseq_simple", "wifi-pwrseq"))
-        fail_status("WIFI POWER SEQUENCE");
-    if (write_setting("/sys/module/dw_mmc_rockchip/parameters/minpocket_wifi_ready", "1\n") ||
-        bind_platform_driver("dwmmc_rockchip", "fe2c0000.mmc"))
-        fail_status("WIFI SDIO HOST");
-
-    set_status("STARTING SSH RUNTIME");
-    if (mkdir("/dev/pts", 0755) ||
-        mount("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620") ||
-        mount("/dev", ROOT "/dev", NULL, MS_BIND | MS_REC, NULL) ||
-        mount("/proc", ROOT "/proc", NULL, MS_BIND, NULL) ||
-        mount("/sys", ROOT "/sys", NULL, MS_BIND, NULL) ||
-        mount("/run", ROOT "/run", NULL, MS_BIND, NULL) ||
-        mount("tmpfs", ROOT "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777") ||
-        chroot(ROOT) || chdir("/")) {
-        fail_status("SSH RUNTIME MOUNT");
-    }
-    execl("/bin/minpocket-dev-start", "minpocket-dev-start", (char *)NULL);
-    fail_status("SSH RUNTIME EXEC");
+void mp1_dev_usb_visible(const char *phase, unsigned long long protected_ns,
+                         unsigned long long visible_ns)
+{
+    const char *temp="/run/.minpocket-usb-visible";
+    int fd=open(temp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0) return;
+    char boot[40]={0}; int identity=open("/proc/sys/kernel/random/boot_id",O_RDONLY|O_CLOEXEC);
+    ssize_t bytes=identity>=0?read(identity,boot,sizeof boot-1):-1;
+    if(identity>=0)close(identity);
+    if(bytes!=37||boot[36]!='\n'){close(fd);unlink(temp);return;}
+    boot[36]=0;
+    int n=dprintf(fd,"MPUSB1 %s %llu %llu %s\n",phase,protected_ns,visible_ns,boot);
+    if(close(fd) || n<=0 || rename(temp,"/run/minpocket-usb-visible")) unlink(temp);
 }

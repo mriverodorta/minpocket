@@ -1,0 +1,86 @@
+{
+  "format": 1,
+  "id": 0,
+  "screens": {
+    "home": {
+      "focus": "returnCarousel",
+      "background": "#000000",
+      "root": {
+        "type": "overlay",
+        "id": "returnHome",
+        "children": [
+          {
+            "type": "carousel",
+            "id": "returnCarousel",
+            "bind": "systems",
+            "width": 320,
+            "height": 240,
+            "position": "absolute",
+            "x": 0,
+            "y": 0,
+            "item_width": 100,
+            "item_height": 240,
+            "item_spacing": 80,
+            "wrap": true,
+            "children": [
+              {
+                "type": "image",
+                "id": "returnArt",
+                "bind": "item.image",
+                "width": "grow",
+                "height": "grow",
+                "fit": "stretch"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "menu": {
+      "focus": "menuButton",
+      "background": "#000000",
+      "root": {
+        "type": "column",
+        "id": "menuRoot",
+        "width": 320,
+        "height": 70,
+        "children": [
+          {
+            "type": "button",
+            "id": "menuButton",
+            "width": 80,
+            "height": 40,
+            "text": "Return",
+            "on": {
+              "accept": "back",
+              "back": "back"
+            }
+          }
+        ]
+      }
+    },
+    "games": {
+      "focus": "gamesButton",
+      "background": "#000000",
+      "root": {
+        "type": "column",
+        "id": "gamesRoot",
+        "width": 130,
+        "height": 240,
+        "children": [
+          {
+            "type": "button",
+            "id": "gamesButton",
+            "width": 80,
+            "height": 40,
+            "text": "Return",
+            "on": {
+              "accept": "back",
+              "back": "back"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

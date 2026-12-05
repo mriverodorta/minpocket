@@ -1,3 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
+#define mp_font_width pixel_mp_font_width
+#define mp_font_width_px pixel_mp_font_width_px
+#define mp_font_line_height_px pixel_mp_font_line_height_px
+#define mp_font_draw pixel_mp_font_draw
+#define mp_font_draw_px pixel_mp_font_draw_px
+#define mp_font_draw_px_alpha pixel_mp_font_draw_px_alpha
+#define mp_font_ink_bounds_px pixel_mp_font_ink_bounds_px
 // SPDX-License-Identifier: GPL-2.0-only
 #include "font.h"
 #include "pixel.h"
@@ -170,3 +178,12 @@ void mp_font_ink_bounds_px(const char *text,unsigned height,int *top,int *bottom
   if(row>=0&&row<MP_FONT_ROWS&&rows[row]){if(!found)*top=dy;*bottom=dy+1;found=1;}
  }
 }
+
+#undef mp_font_width
+#undef mp_font_width_px
+#undef mp_font_line_height_px
+#undef mp_font_draw
+#undef mp_font_draw_px
+#undef mp_font_draw_px_alpha
+#undef mp_font_ink_bounds_px
+#include "font-smooth.inc"

@@ -73,7 +73,19 @@ unsigned mp_asset_curved_alpha(const struct mp_asset_spec *s,unsigned x,unsigned
 int mp_asset_render_region(const struct mp_asset_spec *s,unsigned x0,unsigned y0,unsigned width,unsigned height,uint32_t *pixels,ptrdiff_t xs,ptrdiff_t ys)
 {
  struct mp_asset_spec checked;if(!s)return -1;checked=*s;if(!checked.identity)checked.identity="0000000000000000000000000000000000000000000000000000000000000000";
- char key[KEY];if(!pixels||mp_asset_key(&checked,key,sizeof key)||s->kind!=MP_ASSET_CURVED_BACKGROUND||x0>s->width||y0>s->height||width>s->width-x0||height>s->height-y0)return -1;
+ char key[KEY];if(!pixels||mp_asset_key(&checked,key,sizeof key)||x0>s->width||y0>s->height||width>s->width-x0||height>s->height-y0)return -1;
+ if(s->kind==MP_ASSET_CARD){
+  const struct mp_game_art *a=s->source;
+  for(unsigned y=0;y<height;y++){
+   size_t row=(size_t)((uint64_t)(y0+y)*a->height/s->height)*a->width;
+   for(unsigned x=0;x<width;x++){
+    size_t index=row+(unsigned)((uint64_t)(x0+x)*a->width/s->width);
+    pixels[(ptrdiff_t)x*xs+(ptrdiff_t)y*ys]=a->palette?a->palette[a->pixels[index]]:((const uint32_t *)a->pixels)[index];
+   }
+  }
+  return 0;
+ }
+ if(s->kind!=MP_ASSET_CURVED_BACKGROUND)return -1;
  const struct mp_game_art *a=s->source;unsigned w=s->width,h=s->height;
  unsigned sw=w,sh=h;if((uint64_t)w*a->height<(uint64_t)h*a->width)sw=(unsigned)((uint64_t)h*a->width/a->height);else sh=(unsigned)((uint64_t)w*a->height/a->width);
  unsigned cx=(sw-w)/2,cy=(sh-h)/2,rx=w*(100-s->fade_left)/100,ry=h*(50-s->fade_bottom)/100;
@@ -94,7 +106,7 @@ int mp_asset_render_region(const struct mp_asset_spec *s,unsigned x0,unsigned y0
    unsigned value=alpha*255,opacity=value>>16;
    if((value&65535)>(unsigned)bayer[y&3][x&3]*4096+2048&&opacity<255)++opacity;
    if(!opacity){*dst=s->background;continue;}
-   uint32_t src=a->palette[a->pixels[row[y]+sx]];unsigned inv=255-opacity;
+   uint32_t src=a->palette?a->palette[a->pixels[row[y]+sx]]:((const uint32_t *)a->pixels)[row[y]+sx];unsigned inv=255-opacity;
    *dst=((((src>>16&255)*opacity+br*inv+127)/255)<<16)|((((src>>8&255)*opacity+bg*inv+127)/255)<<8)|((src&255)*opacity+bb*inv+127)/255;
   }
  }
@@ -107,9 +119,10 @@ int mp_asset_render(const struct mp_asset_spec *s,uint32_t *pixels)
  const struct mp_game_art *a=s->source;unsigned w=s->width,h=s->height;
  if(s->kind==MP_ASSET_CARD){
   for(unsigned x=0;x<w;x++){unsigned sx=(unsigned)((uint64_t)x*a->width/w);
-   for(unsigned y=0;y<h;y++)pixels[x*h+y]=a->palette[a->pixels[(unsigned)((uint64_t)y*a->height/h)*a->width+sx]];}
+   for(unsigned y=0;y<h;y++)pixels[x*h+y]=a->palette?a->palette[a->pixels[(unsigned)((uint64_t)y*a->height/h)*a->width+sx]]:((const uint32_t *)a->pixels)[(unsigned)((uint64_t)y*a->height/h)*a->width+sx];}
   return 0;
  }
+ if(!a->palette)return -1; /* New RGB sources use cards or the current curved mask. */
  uint32_t fade[32][256];
  for(unsigned step=0;step<32;step++)for(unsigned i=0;i<256;i++){
   uint32_t src=a->palette[i],dst=0;unsigned alpha=step*255/31;

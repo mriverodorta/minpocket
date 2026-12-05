@@ -1,0 +1,202 @@
+{
+  "format": "minpocket.screen",
+  "version": 1,
+  "id": "test.fixture",
+  "registry": "minpocket.core",
+  "registry_version": 1,
+  "viewport": {
+    "width": 320,
+    "height": 240
+  },
+  "tokens": {
+    "colors.surface": "#24283b",
+    "colors.text": "#c0caf5",
+    "colors.accent": "#7dcfff",
+    "colors.panel": "#414868"
+  },
+  "root": {
+    "id": "screen",
+    "component": "container",
+    "version": 1,
+    "layout": {
+      "flow": "overlay",
+      "width": {
+        "percent": 100
+      },
+      "height": {
+        "percent": 100
+      }
+    },
+    "style": {
+      "background": "$colors.surface",
+      "background_alpha": 255
+    },
+    "children": [
+      {
+        "id": "row",
+        "component": "container",
+        "version": 1,
+        "layout": {
+          "flow": "row",
+          "width": {
+            "percent": 100
+          },
+          "height": {
+            "percent": 100
+          }
+        },
+        "children": [
+          {
+            "id": "rail",
+            "component": "container",
+            "version": 1,
+            "layer": 2,
+            "layout": {
+              "width": 60,
+              "height": {
+                "percent": 100
+              },
+              "shrink": 0
+            },
+            "style": {
+              "background": "#111111",
+              "background_alpha": 255
+            }
+          },
+          {
+            "id": "main",
+            "component": "container",
+            "version": 1,
+            "layout": {
+              "flow": "column",
+              "grow": 1,
+              "height": {
+                "percent": 100
+              },
+              "padding": {
+                "top": 10,
+                "left": 10,
+                "right": 10
+              },
+              "gap": 4
+            },
+            "children": [
+              {
+                "id": "title",
+                "component": "text",
+                "version": 1,
+                "props": {
+                  "text": "Title",
+                  "font_size": 14,
+                  "max_lines": 2
+                },
+                "bindings": {
+                  "text": "selection.title"
+                },
+                "layout": {
+                  "width": {
+                    "percent": 100
+                  },
+                  "margin": {
+                    "bottom": 20
+                  }
+                }
+              },
+              {
+                "id": "button-a",
+                "component": "button",
+                "version": 1,
+                "props": {
+                  "text": "Alpha",
+                  "font_size": 14
+                },
+                "navigation": {
+                  "down": "button-b"
+                },
+                "actions": {
+                  "activate": "item.open",
+                  "back": "navigation.back"
+                }
+              },
+              {
+                "id": "hidden",
+                "component": "spacer",
+                "version": 1,
+                "visible": false,
+                "layout": {
+                  "height": 90
+                }
+              },
+              {
+                "id": "button-b",
+                "component": "button",
+                "version": 1,
+                "props": {
+                  "text": "Beta",
+                  "font_size": 14
+                },
+                "bindings": {
+                  "enabled": "second.enabled"
+                },
+                "navigation": {
+                  "up": "button-a"
+                },
+                "actions": {
+                  "activate": "item.second"
+                }
+              },
+              {
+                "id": "progress",
+                "component": "progress",
+                "version": 1,
+                "layout": {
+                  "width": 100,
+                  "height": 12
+                },
+                "bindings": {
+                  "value": "job.progress"
+                }
+              },
+              {
+                "id": "picture",
+                "component": "image",
+                "version": 1,
+                "props": {
+                  "asset": "tile",
+                  "fit": "contain"
+                },
+                "layout": {
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "top",
+        "component": "container",
+        "version": 1,
+        "layer": 10,
+        "layout": {
+          "width": 40,
+          "height": 10,
+          "anchor_x": "end"
+        },
+        "style": {
+          "background": "#ff0000",
+          "background_alpha": 255
+        }
+      }
+    ]
+  },
+  "assets": {
+    "tile": {
+      "path": "assets/tile.mps",
+      "width": 2,
+      "height": 2
+    }
+  },
+  "initial_focus": "button-a"
+}

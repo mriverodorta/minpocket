@@ -1,0 +1,790 @@
+{
+  "format": 1,
+  "id": 1,
+  "name": "Midnight",
+  "colors": {
+    "background": "#111722",
+    "panel": "#192330",
+    "text": "#e4edf5",
+    "muted": "#a0b3c6",
+    "accent": "#6de2e7",
+    "focus_bg": "#6de2e7",
+    "focus_text": "#10212a",
+    "selected": "#273e50",
+    "border": "#425b70",
+    "track": "#354658",
+    "recess": "#0c1119",
+    "disabled": "#8289a9",
+    "success": "#9ece6a",
+    "warning": "#e0af68",
+    "danger": "#f7768e",
+    "title": "#81d8e6",
+    "scrim": "#090c16",
+    "stripe": "#151f2c",
+    "surface": "#1d2b3a",
+    "light": "#e4edf5",
+    "shadow": "#0b1018",
+    "graph_line": "#425b70",
+    "graph_trace": "#419cb6",
+    "input_bg": "#263c50"
+  },
+  "metrics": {
+    "home_layout": 1,
+    "workspace_rail": 56,
+    "workspace_menu": 264,
+    "workspace_top": 80,
+    "workspace_row": 54,
+    "workspace_gap": 4,
+    "workspace_pad": 12,
+    "corner": 8,
+    "app_columns": 3,
+    "app_gap": 36,
+    "content_inset": 28,
+    "form_row": 72,
+    "form_pad": 32,
+    "panel_pad": 20,
+    "card_gap": 24,
+    "home_columns": 4,
+    "home_text_width": 47,
+    "header_height": 48
+  },
+  "recommended": {
+    "font": 1,
+    "icons": 1
+  },
+  "screens": {
+    "home": {
+      "focus": "games",
+      "root": {
+        "type": "overlay",
+        "id": "homeRoot",
+        "children": [
+          {
+            "type": "image",
+            "id": "midnightFanart",
+            "bind": "home.selected.background",
+            "opacity_from": "home.selected.background.opacity",
+            "width": 960,
+            "height": 720,
+            "position": "absolute",
+            "x": 0,
+            "y": 0,
+            "fit": "cover",
+            "fade_left": 38,
+            "fade_bottom": 58,
+            "opacity": 205
+          },
+          {
+            "type": "image",
+            "id": "midnightVideo",
+            "bind": "home.selected.video",
+            "opacity_from": "home.selected.video.opacity",
+            "width": 960,
+            "height": 720,
+            "position": "absolute",
+            "x": 0,
+            "y": 0,
+            "fit": "cover",
+            "fade_left": 38,
+            "fade_bottom": 58,
+            "opacity": 205
+          },
+          {
+            "type": "column",
+            "id": "midnightBody",
+            "width": 960,
+            "height": 720,
+            "gap": 14,
+            "padding": [
+              24,
+              24,
+              68,
+              16
+            ],
+            "children": [
+              {
+                "type": "collection",
+                "id": "games",
+                "bind": "home.games",
+                "columns": 1,
+                "rows": 1,
+                "scroll": "follow",
+                "height": "grow",
+                "on": {
+                  "accept": "item.action",
+                  "back": "focus:homeNav"
+                },
+                "navigation": {
+                  "down": {
+                    "target": "homeNav",
+                    "when": "always"
+                  },
+                  "up": "none"
+                },
+                "children": [
+                  {
+                    "type": "column",
+                    "id": "midnightShowcase",
+                    "width": "grow",
+                    "height": "grow",
+                    "children": [
+                      {
+                        "type": "spacer",
+                        "id": "midnightArtSpace",
+                        "height": "grow",
+                        "width": "grow"
+                      },
+                      {
+                        "type": "row",
+                        "id": "midnightFeature",
+                        "height": 300,
+                        "gap": 24,
+                        "padding": 18,
+                        "align_y": "end",
+                        "background": "panel",
+                        "children": [
+                          {
+                            "type": "column",
+                            "id": "midnightInfo",
+                            "gap": 8,
+                            "width": "grow",
+                            "children": [
+                              {
+                                "type": "text",
+                                "id": "midnightTitle",
+                                "bind": "item.title",
+                                "width": "grow",
+                                "height": 116,
+                                "font": 40,
+                                "lines": 2,
+                                "focus_color": "accent"
+                              },
+                              {
+                                "type": "text",
+                                "id": "midnightMetadata",
+                                "bind": "item.metadata",
+                                "width": "grow",
+                                "height": 32,
+                                "font": 21,
+                                "lines": 1,
+                                "color": "accent"
+                              },
+                              {
+                                "type": "text",
+                                "id": "midnightDescription",
+                                "bind": "item.description",
+                                "width": "grow",
+                                "height": 96,
+                                "font": 21,
+                                "lines": 3,
+                                "color": "muted"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "image",
+                            "id": "midnightScreenshot",
+                            "bind": "item.image",
+                            "fit": "contain",
+                            "width": 270,
+                            "height": 245
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "collection",
+                "id": "homeNav",
+                "bind": "shell.navigation",
+                "columns": 4,
+                "rows": 2,
+                "scroll": "follow",
+                "height": 108,
+                "gap": 4,
+                "background": "panel",
+                "on": {
+                  "accept": "item.action",
+                  "back": "focus:games"
+                },
+                "navigation": {
+                  "up": "games",
+                  "down": "none"
+                },
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "midnightDockItem",
+                    "gap": 10,
+                    "padding": 8,
+                    "align_x": "center",
+                    "align_y": "center",
+                    "focus_background": "focus_bg",
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "midnightDockIcon",
+                        "bind": "item.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "focus_color": "focus_text"
+                      },
+                      {
+                        "type": "text",
+                        "id": "midnightDockLabel",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 19,
+                        "lines": 1,
+                        "align_y": "center",
+                        "text_align": "start",
+                        "focus_color": "focus_text"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "image",
+            "id": "midnightBrand",
+            "bind": "shell.brand",
+            "fit": "contain",
+            "width": 32,
+            "height": 31,
+            "position": "absolute",
+            "x": 14,
+            "y": 12
+          },
+          {
+            "type": "row",
+            "id": "midnightVideoLegend",
+            "position": "absolute",
+            "x": 864,
+            "y": 664,
+            "width": 72,
+            "height": 32,
+            "gap": 8,
+            "align_y": "center",
+            "opacity": 255,
+            "opacity_from": "home.selected.video.opacity",
+            "children": [
+              {
+                "type": "icon",
+                "id": "midnightVideoButton",
+                "bind": "home.video.button",
+                "width": 32,
+                "height": 32,
+                "fit": "contain",
+                "color": "muted"
+              },
+              {
+                "type": "icon",
+                "id": "midnightVideoAudio",
+                "bind": "home.video.audio",
+                "width": 32,
+                "height": 32,
+                "fit": "contain",
+                "color": "muted"
+              }
+            ]
+          },
+          {
+            "type": "preload",
+            "id": "warm_home_0",
+            "bind": "home.games",
+            "columns": 2,
+            "wrap": false,
+            "children": [
+              {
+                "type": "image",
+                "bind": "item.background",
+                "id": "warm_midnightFanart_0",
+                "width": 960,
+                "height": 720
+              },
+              {
+                "type": "text",
+                "bind": "item.title",
+                "font": 40,
+                "lines": 2,
+                "id": "warm_midnightTitle_0",
+                "width": 582,
+                "height": 116
+              },
+              {
+                "type": "text",
+                "bind": "item.metadata",
+                "font": 21,
+                "lines": 1,
+                "id": "warm_midnightMetadata_0",
+                "width": 582,
+                "height": 32
+              },
+              {
+                "type": "text",
+                "bind": "item.description",
+                "font": 21,
+                "lines": 3,
+                "id": "warm_midnightDescription_0",
+                "width": 582,
+                "height": 96
+              },
+              {
+                "type": "image",
+                "bind": "item.image",
+                "id": "warm_midnightScreenshot_0",
+                "width": 270,
+                "height": 245
+              }
+            ]
+          },
+          {
+            "type": "preload",
+            "id": "warm_home_1",
+            "bind": "shell.navigation",
+            "columns": 8,
+            "wrap": true,
+            "children": [
+              {
+                "type": "text",
+                "bind": "item.title",
+                "font": 19,
+                "lines": 1,
+                "text_align": "start",
+                "align_y": "center",
+                "id": "warm_midnightDockLabel_0",
+                "width": 167,
+                "height": 36
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "settings": {
+      "focus": "settingsNav",
+      "root": {
+        "type": "column",
+        "id": "settingsRoot",
+        "children": [
+          {
+            "type": "row",
+            "id": "settingsHeader",
+            "height": 48,
+            "gap": 18,
+            "align_y": "center",
+            "padding": [
+              14,
+              380,
+              0,
+              0
+            ],
+            "children": [
+              {
+                "type": "image",
+                "id": "settingsBrand",
+                "bind": "settings.brand",
+                "fit": "contain",
+                "width": 32,
+                "height": 31
+              },
+              {
+                "type": "text",
+                "id": "settingsTitle",
+                "bind": "settings.title",
+                "width": "grow",
+                "height": 40,
+                "font": 30,
+                "align_y": "center",
+                "lines": 1
+              }
+            ]
+          },
+          {
+            "type": "spacer",
+            "id": "settingsTopGap",
+            "height": 24,
+            "width": "grow"
+          },
+          {
+            "type": "column",
+            "id": "settingsContent",
+            "padding": [
+              16,
+              16,
+              0,
+              0
+            ],
+            "children": [
+              {
+                "type": "collection",
+                "id": "settingsNav",
+                "bind": "settings.categories",
+                "columns": 2,
+                "rows": 6,
+                "scroll": "follow",
+                "gap": 2,
+                "on": {
+                  "accept": "item.action",
+                  "back": "settings.close"
+                },
+                "visible": "settings.expanded",
+                "navigation": {
+                  "left": "none",
+                  "right": "none",
+                  "up": "none",
+                  "down": "none"
+                },
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "settingsCategory",
+                    "padding": 12,
+                    "gap": 10,
+                    "align_y": "center",
+                    "align_x": "start",
+                    "background": "background",
+                    "focus_background": "focus_bg",
+                    "radius": 0,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "settingsCategoryIcon",
+                        "bind": "item.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "color": "muted",
+                        "focus_color": "focus_text"
+                      },
+                      {
+                        "type": "text",
+                        "id": "settingsCategoryLabel",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 23,
+                        "lines": 1,
+                        "align_y": "center",
+                        "text_align": "start",
+                        "focus_color": "focus_text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "column",
+                "id": "settingsPane",
+                "unless": "settings.expanded",
+                "gap": 8,
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "settingsSection",
+                    "height": 48,
+                    "gap": 12,
+                    "align_y": "center",
+                    "padding": [
+                      8,
+                      8,
+                      0,
+                      0
+                    ],
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "settingsSectionIcon",
+                        "bind": "settings.section.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "color": "title"
+                      },
+                      {
+                        "type": "text",
+                        "id": "settingsSectionTitle",
+                        "bind": "settings.section",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 28,
+                        "color": "title",
+                        "align_y": "center",
+                        "lines": 1
+                      }
+                    ]
+                  },
+                  {
+                    "type": "collection",
+                    "id": "settingsRows",
+                    "bind": "settings.rows",
+                    "columns": 1,
+                    "rows": 9,
+                    "scroll": "follow",
+                    "gap": 6,
+                    "edit": true,
+                    "on": {
+                      "accept": "item.action",
+                      "back": "$workspace.back"
+                    },
+                    "navigation": {
+                      "up": "none",
+                      "down": "none"
+                    },
+                    "children": [
+                      {
+                        "type": "setting",
+                        "id": "settingsRow",
+                        "bind": "item.setting",
+                        "width": "grow",
+                        "height": 55
+                      }
+                    ],
+                    "fit_rows": true
+                  },
+                  {
+                    "type": "text",
+                    "id": "settingsFooter",
+                    "bind": "settings.footer",
+                    "width": "grow",
+                    "visible": "settings.footer",
+                    "height": 72,
+                    "font": 19,
+                    "lines": 3,
+                    "color": "danger"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "id": "settingsFooterBar",
+            "height": 48,
+            "align_x": "end",
+            "align_y": "end",
+            "padding": [
+              6,
+              6,
+              0,
+              6
+            ],
+            "children": [
+              {
+                "type": "collection",
+                "id": "settingsHints",
+                "bind": "settings.hints",
+                "focus": false,
+                "width": 550,
+                "height": 32,
+                "columns": 3,
+                "rows": 1,
+                "gap": 10,
+                "children": [
+                  {
+                    "type": "row",
+                    "id": "settingsHint",
+                    "align_y": "center",
+                    "gap": 8,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "id": "settingsHintIcon",
+                        "bind": "item.icon",
+                        "width": 32,
+                        "height": 32,
+                        "fit": "contain",
+                        "color": "muted"
+                      },
+                      {
+                        "type": "text",
+                        "id": "settingsHintLabel",
+                        "bind": "item.title",
+                        "width": "grow",
+                        "height": "grow",
+                        "font": 21,
+                        "align_y": "center",
+                        "color": "muted",
+                        "lines": 1
+                      }
+                    ]
+                  }
+                ],
+                "visible": "settings.hints.enabled"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "apps": {
+      "focus": "appsItems",
+      "root": {
+        "type": "column",
+        "id": "appsRoot",
+        "padding": [
+          24,
+          24,
+          68,
+          18
+        ],
+        "gap": 18,
+        "children": [
+          {
+            "type": "row",
+            "id": "appsHeader",
+            "height": 48,
+            "gap": 16,
+            "align_y": "center",
+            "children": [
+              {
+                "type": "image",
+                "id": "appsBrand",
+                "bind": "shell.brand",
+                "fit": "contain",
+                "width": 32,
+                "height": 31
+              },
+              {
+                "type": "text",
+                "id": "appsHeading",
+                "text": "Apps",
+                "width": "grow",
+                "height": 48,
+                "font": 32,
+                "align_y": "center",
+                "lines": 1
+              },
+              {
+                "type": "button",
+                "id": "appsClose",
+                "text": "Home",
+                "font": 25,
+                "lines": 1,
+                "focus_background": "focus_bg",
+                "focus_color": "focus_text",
+                "on": {
+                  "accept": "apps.close",
+                  "back": "apps.close"
+                },
+                "width": 100,
+                "height": 44,
+                "navigation": {
+                  "down": {
+                    "target": "appsItems",
+                    "when": "always"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "id": "appsEmpty",
+            "bind": "apps.empty",
+            "width": "grow",
+            "visible": "apps.empty",
+            "height": 60,
+            "font": 25
+          },
+          {
+            "type": "collection",
+            "id": "appsItems",
+            "bind": "apps.items",
+            "columns": 1,
+            "rows": 1,
+            "scroll": "follow",
+            "gap": 18,
+            "on": {
+              "accept": "item.action",
+              "back": "apps.close"
+            },
+            "navigation": {
+              "up": "appsClose"
+            },
+            "children": [
+              {
+                "type": "column",
+                "id": "midnightApp",
+                "width": "grow",
+                "height": "grow",
+                "padding": 24,
+                "gap": 20,
+                "background": "panel",
+                "focus_background": "selected",
+                "children": [
+                  {
+                    "type": "image",
+                    "id": "midnightAppBanner",
+                    "bind": "item.image",
+                    "fit": "contain",
+                    "width": "grow",
+                    "height": "grow"
+                  },
+                  {
+                    "type": "text",
+                    "id": "midnightAppName",
+                    "bind": "item.title",
+                    "width": "grow",
+                    "height": 80,
+                    "font": 38,
+                    "lines": 2,
+                    "align_y": "center",
+                    "focus_color": "accent"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "id": "appsHints",
+            "height": 40,
+            "align_x": "end",
+            "gap": 10,
+            "children": [
+              {
+                "type": "icon",
+                "id": "appsConfirm",
+                "bind": "apps.confirm",
+                "width": 32,
+                "height": 32,
+                "fit": "contain"
+              },
+              {
+                "type": "text",
+                "id": "appsOpen",
+                "text": "Open",
+                "width": 100,
+                "height": 36,
+                "align_y": "center"
+              },
+              {
+                "type": "icon",
+                "id": "appsBack",
+                "bind": "apps.back",
+                "width": 32,
+                "height": 32,
+                "fit": "contain"
+              },
+              {
+                "type": "text",
+                "id": "appsBackLabel",
+                "text": "Back",
+                "width": 100,
+                "height": 36,
+                "align_y": "center"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

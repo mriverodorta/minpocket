@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "style.h"
+#include "box-blur.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,30 +200,10 @@ static uint32_t over(uint32_t dst, uint32_t src)
 static void box_blur(uint32_t *p, uint32_t *tmp, unsigned w, unsigned h, unsigned radius)
 {
     if (!radius || !w || !h) return;
-    unsigned diameter = radius * 2 + 1;
-    /* Sliding windows with replicated edge pixels. Cost is independent of radius. */
-    for (unsigned axis = 0; axis < 2; ++axis) {
-        unsigned lines = axis ? w : h, length = axis ? h : w;
-        for (unsigned line = 0; line < lines; ++line) {
-            unsigned sum[4] = {0};
-            for (int d = -(int)radius; d <= (int)radius; ++d) {
-                unsigned v = d < 0 ? 0 : minimum((unsigned)d, length - 1);
-                uint32_t pixel = p[axis ? v * w + line : line * w + v];
-                for (unsigned c = 0; c < 4; ++c) sum[c] += pixel >> (8 * c) & 255;
-            }
-            for (unsigned at = 0; at < length; ++at) {
-                uint32_t pixel = 0;
-                for (unsigned c = 0; c < 4; ++c) pixel |= ((sum[c] + diameter / 2) / diameter) << (8 * c);
-                tmp[axis ? at * w + line : line * w + at] = pixel;
-                unsigned remove = at < radius ? 0 : at - radius;
-                unsigned add = minimum(at + radius + 1, length - 1);
-                uint32_t old = p[axis ? remove * w + line : line * w + remove];
-                uint32_t next = p[axis ? add * w + line : line * w + add];
-                for (unsigned c = 0; c < 4; ++c) sum[c] = sum[c] - (old >> (8 * c) & 255) + (next >> (8 * c) & 255);
-            }
-        }
-        memcpy(p, tmp, (size_t)w * h * sizeof *p);
-    }
+    for (unsigned row = 0; row < h; ++row)
+        mp_box_blur_line(p + (size_t)row * w, 1, tmp + (size_t)row * w, 1, w, radius);
+    for (unsigned col = 0; col < w; ++col)
+        mp_box_blur_line(tmp + col, w, p + col, w, h, radius);
 }
 static int inside(int x, int y, struct mp_ui_rect b, struct mp_ui_corners radii)
 {
@@ -367,8 +348,12 @@ int mp_box_index_paint(const struct mp_box_style *s, const struct mp_font_surfac
             int dx=box.x+(int)cx,dy=box.y+(int)cy;
             if(dx<0||dy<0||(unsigned)dx>=surface->width||(unsigned)dy>=surface->height)continue;
             unsigned index=cx<content->width&&cy<content->height?content->pixels[cy*content->stride+cx]:0;
-            uint32_t color=index&&index<palette_size?palette[index]:
-                cache->backdrop[(unsigned)(dy-clipped.y)*clipped.width+(unsigned)(dx-clipped.x)];
+            uint32_t ink=mp_ui_index_rgba(index,palette,palette_size);unsigned alpha=ink>>24;
+            /* A fresh scene already contains transparent pixels. Incremental
+             * paints still restore them to erase previous icon coverage. */
+            if(!alpha&&!scene_valid)continue;
+            uint32_t color=ink&0xffffff;
+            if(alpha!=255){uint32_t background=cache->backdrop[(unsigned)(dy-clipped.y)*clipped.width+(unsigned)(dx-clipped.x)];color=mp_pixel_blend(background,color,alpha);}
             surface->pixels[(ptrdiff_t)dx*surface->x_stride+(ptrdiff_t)dy*surface->y_stride]=color;
         }
         return 0;
@@ -386,11 +371,12 @@ int mp_box_index_paint(const struct mp_box_style *s, const struct mp_font_surfac
         unsigned index = cx < content->width && cy < content->height ? content->pixels[cy * content->stride + cx] : 0;
         char pixel = s->frame.art == MP_FRAME_MOONSTONE ? moonstone_pixel(s, dx, dy, box) : 0;
         uint32_t color = s->background;
-        if (index && index < palette_size && (!s->clip_children || pixel != '.')) color = palette[index];
-        else if (pixel == '.') color = cache->backdrop[(unsigned)(dy - clipped.y) * clipped.width + (unsigned)(dx - clipped.x)] & 0xffffff;
+        if (pixel == '.') color = cache->backdrop[(unsigned)(dy - clipped.y) * clipped.width + (unsigned)(dx - clipped.x)] & 0xffffff;
         else if (pixel) color = frame_color(&s->frame, pixel);
         else if (s->frame.art == MP_FRAME_NONE && (cx < s->border.left || cy < s->border.top ||
             (int64_t)cx >= (int64_t)box.width - s->border.right || (int64_t)cy >= (int64_t)box.height - s->border.bottom)) color = s->border_color;
+        uint32_t ink=(!s->clip_children||pixel!='.')?mp_ui_index_rgba(index,palette,palette_size):0;
+        color=mp_pixel_blend(color,ink&0xffffff,ink>>24);
         surface->pixels[(ptrdiff_t)dx * surface->x_stride + (ptrdiff_t)dy * surface->y_stride] = color;
     }
     return 0;
@@ -452,7 +438,7 @@ int mp_box_paint(const struct mp_box_style *s, const struct mp_font_surface *sur
         int cx = dx - box.x, cy = dy - box.y;
         if (cx >= 0 && cy >= 0 && (unsigned)cx < content->width && (unsigned)cy < content->height) {
             unsigned index = content->pixels[(unsigned)cy * content->stride + (unsigned)cx];
-            if (index && index < palette_size) art[at] = 0xff000000 | palette[index];
+            uint32_t ink=mp_ui_index_rgba(index,palette,palette_size);if(ink>>24)art[at]=premultiply(ink&0xffffff,ink>>24);
         }
     }
     box_blur(art, temp, bounds.width, bounds.height, s->blur);

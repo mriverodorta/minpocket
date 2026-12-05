@@ -1,0 +1,44 @@
+{
+  "upstream_url": "https://github.com/christianhaitian/kernel_5_10_226.git",
+  "upstream_commit": "2120c5ebc92961aaa0df412dc072bcc111a9b769",
+  "driver_directory": "drivers/gpu/arm/bifrost",
+  "ddk": "g25p0-00eac0",
+  "target_kernel": "Linux 7.3.1",
+  "license": "GPL-2.0 with original source notices retained",
+  "default_graphics_driver": "Mali",
+  "Mali_enablement": "Built-in, registered after the second confirmed Home refresh; MP1_GPU_DRIVER=panfrost retains the alternative build.",
+  "suspend_port": "Use runtime-PM force suspend/resume for the JM backend and restore GPU state after system sleep.",
+  "qualification": {
+    "date": "2026-11-18",
+    "device": "MP1 / RK3566 / Mali-G52",
+    "module_sha256": "883c56eb658191e81736442124602206042516657120d3d174b60947de2f5745",
+    "deep_sleep_cycles": 4,
+    "physical_Power_wake_confirmed": true,
+    "five_minute_Home_and_PS1_wake_passed": true,
+    "PS1_internal_scale": 2,
+    "display_hz": 60,
+    "BFI": false,
+    "new_kernel_warnings": 0
+  },
+  "debug_initialization_fix": {
+    "cause": "The optional vendor IPA model was not initialized by the mainline OPP cooling port. DebugFS dereferenced its null fallback model.",
+    "fix": "Skip absent IPA debug controls before locking or dereferencing the model. Keep all other debug interfaces.",
+    "DEBUG_FS_enabled_hardware_qualification": true,
+    "clean_module_unload": true,
+    "kernel_warnings": 0
+  },
+  "boot_qualification": {
+    "date": "2026-11-18",
+    "first_refresh_ms": [
+      745,
+      741,
+      741
+    ],
+    "metric": "U-Boot entry to the first confirmed refresh of the complete Home screen",
+    "kernel_compression": "gzip level 9",
+    "full_artwork_and_descriptions_preserved": true,
+    "Mali_probe_after_second_refresh": true,
+    "display_hz": 60,
+    "BFI": false
+  }
+}

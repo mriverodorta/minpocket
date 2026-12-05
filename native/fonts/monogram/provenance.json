@@ -1,0 +1,11 @@
+{
+  "upstream": "https://datagoblin.itch.io/monogram",
+  "version": "1.1.0",
+  "license": "CC0-1.0",
+  "downloaded": "2026-11-07",
+  "files": {
+    "upstream-credits.txt": "68e0d34367f570d593bb70137708e3a881aeda161459d9b0dbf0eaa246dd969d",
+    "monogram-bitmap.json": "847e18d10ecd0fd4362ee0088a1bc56f9b203136b544d45db17426ff91913938",
+    "monogram-bitmap.png": "05f65549cd421c9b1a263ef1f4b2cec95b7d8474ae967ffdc9fa28fbaf08bac7"
+  }
+}

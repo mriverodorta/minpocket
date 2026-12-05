@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "status-bar.h"
+#include "pixelarticons.h"
 #include <limits.h>
 #include <string.h>
 #include <stdlib.h>
@@ -47,8 +48,10 @@ static int valid_theme(const struct mp_theme *theme, unsigned width, unsigned he
     return !mp_box_layout(&theme->status.box, &theme->status.layout, &content_layout) &&
         theme->status.pixel_scale <= 2 && !theme->status.box.pixel_scale &&
         width >= pixel_scale(theme) && width <= INT_MAX && height >= pixel_scale(theme) && height <= INT_MAX &&
-        (theme->status.icon_height == 20 || theme->status.icon_height == 30) &&
-        theme->status.text_height && theme->status.text_height <= theme->status.icon_height &&
+        (theme->status.icon_height == 20 || theme->status.icon_height == 30 ||
+         theme->status.icon_height == MP_PIXELARTICON_STATUS_HEIGHT ||
+         theme->status.icon_height == MP_PIXELARTICON_MAX_STATUS_HEIGHT) &&
+        theme->status.text_height && theme->status.text_height <= theme->status.icon_height && theme->status.text_height <= 30 &&
         theme->status.text_gap <= 64 && theme->status.transition_ms <= 2000 &&
         (unsigned)theme->status.transition_easing <= MP_EASE_IN_OUT_CUBIC &&
         (theme->status.visible == 0 || theme->status.visible == 1) &&
@@ -61,30 +64,56 @@ static int valid_theme(const struct mp_theme *theme, unsigned width, unsigned he
 static int valid_metrics(const struct mp_indicator_metrics *metrics, const struct mp_theme *theme)
 {
     (void)theme;
-    return metrics->height && metrics->height <= 36 &&
+    return metrics->height && metrics->height <= MP_PIXELARTICON_MAX_STATUS_HEIGHT &&
         metrics->max_width && metrics->max_width <= MP_STATUS_MAX_WIDTH && metrics->width <= metrics->max_width;
 }
+/* Raster window width: the authored maximum, widened for font packs (never past 960). */
+static unsigned window_width(const struct mp_status_bar *bar, const struct mp_theme *theme, struct mp_layout_style *effective)
+{
+    unsigned reserve_width=MP_STATUS_MAX_WIDTH;
+    if(mp_style_get().font>=MP_STYLE_FONT_COUNT&&effective->max_width==MP_STATUS_MAX_WIDTH){
+        unsigned available=bar->viewport_width/pixel_scale(theme);
+        if(available>960)available=960;
+        if(available>reserve_width)effective->max_width=reserve_width=available;
+    }
+    return reserve_width;
+}
+static int named(const struct mp_theme *theme, const char *id)
+{
+    for (unsigned i = 0; i < theme->status.indicator_order_count; ++i)
+        if (!strcmp(theme->status.indicator_order[i], id)) return 1;
+    return 0;
+}
+/* bag[i] marks providers that reserve no width (see status-bar.h). */
 static int reserved_bounds(const struct mp_status_bar *bar, const struct mp_theme *theme,
-                            const struct mp_indicator_metrics *metrics, unsigned count, struct mp_ui_rect *bounds)
+                            const struct mp_indicator_metrics *metrics, const int *bag, unsigned count, struct mp_ui_rect *bounds)
 {
     if (!count) { *bounds = (struct mp_ui_rect){0}; return 1; }
     struct mp_layout_style effective;
     if (mp_box_layout(&theme->status.box, &theme->status.layout, &effective)) return 0;
+    /* Font packs can increase dormant indicators' maximum widths. Reserve
+     * raster storage across the viewport without widening the visible tray.
+     * The ordinary layout below still enforces its authored 640px window. */
+    unsigned reserve_width=window_width(bar,theme,&effective);
     const struct mp_layout_style *layout = &effective;
-    unsigned main = (count - 1) * layout->gap, cross = 0;
+    unsigned main = 0, cross = 0, reserved = 0;
     for (unsigned i = 0; i < count; ++i) {
         unsigned outer=metrics[i].height+(i<bar->count?bar->items[i].margin_top+bar->items[i].margin_bottom:0);
         unsigned m = layout->orientation == MP_HORIZONTAL ? metrics[i].max_width : outer;
         unsigned c = layout->orientation == MP_HORIZONTAL ? outer : metrics[i].max_width;
-        main += m; if (c > cross) cross = c;
+        if (bag[i]) { if (layout->orientation == MP_HORIZONTAL && c > cross) cross = c; continue; }
+        main += m; reserved++; if (c > cross) cross = c;
     }
+    if (reserved) main += (reserved - 1) * layout->gap;
+    if (!main) main = 1;
     return !mp_layout_bounds(layout, layout->orientation == MP_HORIZONTAL ? main : cross,
         layout->orientation == MP_HORIZONTAL ? cross : main, bar->viewport_width / pixel_scale(theme), bar->viewport_height / pixel_scale(theme), bounds) &&
-        bounds->width <= MP_STATUS_MAX_WIDTH && bounds->height <= MP_STATUS_MAX_HEIGHT;
+        bounds->width <= reserve_width && bounds->height <= MP_STATUS_MAX_HEIGHT;
 }
 static int ensure_pixels(struct mp_status_bar *bar, struct mp_ui_rect bounds)
 {
-    size_t size = (size_t)bounds.width * bounds.height;
+    /* Bag items grow the row up to the whole window (at most 960 with font packs). */
+    size_t size = (size_t)(bounds.width > 960 ? bounds.width : 960) * bounds.height;
     if (size <= MP_STATUS_INLINE_PIXELS || size <= bar->large_capacity) return 1;
     uint8_t *pixels = realloc(bar->large_pixels, 2 * size);
     if (!pixels) return 0;
@@ -117,13 +146,13 @@ static int valid_id(const char *id)
 
 static void apply_order(struct mp_status_bar *bar)
 {
-    unsigned position = 0;
+    /* Named providers take the last slots in theme order (far right horizontally); bag items stay
+     * before them. Reordering never resets provider contexts or availability timestamps. */
     for (unsigned i = 0; i < bar->theme.status.indicator_order_count; ++i) {
         const char *id = bar->theme.status.indicator_order[i];
-        if (find(bar, id) >= 0) (void)mp_status_bar_move(bar, id, position++);
+        if (find(bar, id) >= 0) (void)mp_status_bar_move(bar, id, bar->count - 1);
     }
-    /* Unlisted providers retain their relative order after the named slots.
-     * Reordering never resets provider contexts or availability timestamps. */
+    for (unsigned i = 0; i < bar->count; ++i) bar->items[i].bag = !named(&bar->theme, bar->items[i].indicator.id);
 }
 
 int mp_status_bar_set_theme(struct mp_status_bar *bar, const struct mp_theme *theme)
@@ -135,13 +164,14 @@ int mp_status_bar_set_theme(struct mp_status_bar *bar, const struct mp_theme *th
         if (indicator->ops->measure(indicator->context, theme, &metrics[i]) || !valid_metrics(&metrics[i], theme))
             return MP_STATUS_INVALID;
     }
-    struct mp_ui_rect bounds;
-    if (!reserved_bounds(bar, theme, metrics, bar->count, &bounds)) return MP_STATUS_OVERFLOW;
+    struct mp_ui_rect bounds;int bag[MP_STATUS_MAX_INDICATORS];
+    for (unsigned i = 0; i < bar->count; ++i) bag[i] = !named(theme, bar->items[i].indicator.id);
+    if (!reserved_bounds(bar, theme, metrics, bag, bar->count, &bounds)) return MP_STATUS_OVERFLOW;
     if (!ensure_pixels(bar, bounds)) return MP_STATUS_NOMEM;
     bar->theme = *theme;
     memcpy(bar->palette, theme->icon_palette, sizeof theme->icon_palette);
     bar->palette[MP_THEME_STATUS_TEXT] = theme->colors.status_text;
-    bar->palette[MP_THEME_DEBUG_TEXT] = MP_FONT_DEBUG_RED;
+    bar->palette[MP_THEME_STATUS_ALERT] = mp_theme_get()->id?mp_theme_color(MP_TC_DANGER):MP_THEME_ALERT_RED;
     for (unsigned i = 0; i < bar->count; ++i) {
         bar->items[i].metrics = metrics[i];
         bar->items[i].reserved_width = metrics[i].max_width;
@@ -173,15 +203,16 @@ int mp_status_bar_register(struct mp_status_bar *bar, const struct mp_status_ind
     struct mp_indicator_metrics metrics;
     if (indicator->ops->measure(indicator->context, &bar->theme, &metrics) ||
         !valid_metrics(&metrics, &bar->theme)) return MP_STATUS_INVALID;
-    struct mp_indicator_metrics all[MP_STATUS_MAX_INDICATORS];
-    for (unsigned i = 0; i < bar->count; ++i) all[i] = bar->items[i].metrics, all[i].max_width = bar->items[i].reserved_width, all[i].height=bar->items[i].reserved_height;
-    all[bar->count] = metrics;
+    struct mp_indicator_metrics all[MP_STATUS_MAX_INDICATORS];int bag[MP_STATUS_MAX_INDICATORS];
+    for (unsigned i = 0; i < bar->count; ++i) all[i] = bar->items[i].metrics, all[i].max_width = bar->items[i].reserved_width, all[i].height=bar->items[i].reserved_height, bag[i] = bar->items[i].bag;
+    all[bar->count] = metrics;bag[bar->count] = !named(&bar->theme, indicator->id);
     struct mp_ui_rect bounds;
-    if (!reserved_bounds(bar, &bar->theme, all, bar->count + 1, &bounds)) return MP_STATUS_OVERFLOW;
+    if (!reserved_bounds(bar, &bar->theme, all, bag, bar->count + 1, &bounds)) return MP_STATUS_OVERFLOW;
     if (!ensure_pixels(bar, bounds)) return MP_STATUS_NOMEM;
     memmove(&bar->items[position + 1], &bar->items[position], (bar->count - position) * sizeof bar->items[0]);
     bar->items[position] = (struct mp_status_bar_item){.indicator = *indicator, .metrics = metrics,
-        .reserved_width = metrics.max_width, .reserved_height=metrics.height, .registered_ms = now_ms, .enabled = 1};
+        .reserved_width = metrics.max_width, .reserved_height=metrics.height, .registered_ms = now_ms, .enabled = 1,
+        .bag = bag[bar->count]};
     ++bar->count;
     apply_order(bar);
     bar->dirty = 1;
@@ -253,10 +284,10 @@ int mp_status_bar_set_item_margins(struct mp_status_bar *bar,const char *id,unsi
  if(item->margin_top==top&&item->margin_bottom==bottom)return MP_STATUS_OK;
  unsigned previous_top=item->margin_top,previous_bottom=item->margin_bottom;
  item->margin_top=top;item->margin_bottom=bottom;
- struct mp_indicator_metrics all[MP_STATUS_MAX_INDICATORS];
- for(unsigned i=0;i<bar->count;i++){all[i]=bar->items[i].metrics;all[i].max_width=bar->items[i].reserved_width;all[i].height=bar->items[i].reserved_height;}
+ struct mp_indicator_metrics all[MP_STATUS_MAX_INDICATORS];int bag[MP_STATUS_MAX_INDICATORS];
+ for(unsigned i=0;i<bar->count;i++){all[i]=bar->items[i].metrics;all[i].max_width=bar->items[i].reserved_width;all[i].height=bar->items[i].reserved_height;bag[i]=bar->items[i].bag;}
  struct mp_ui_rect bounds;int result=MP_STATUS_OK;
- if(!reserved_bounds(bar,&bar->theme,all,bar->count,&bounds))result=MP_STATUS_OVERFLOW;
+ if(!reserved_bounds(bar,&bar->theme,all,bag,bar->count,&bounds))result=MP_STATUS_OVERFLOW;
  else if(!ensure_pixels(bar,bounds))result=MP_STATUS_NOMEM;
  if(result){item->margin_top=previous_top;item->margin_bottom=previous_bottom;return result;}
  bar->dirty=1;return MP_STATUS_OK;
@@ -271,7 +302,7 @@ int mp_status_bar_set_enabled(struct mp_status_bar *bar, const char *id, int ena
 }
 static int rasterize(struct mp_status_bar *bar)
 {
-    uint8_t small_candidate[MP_STATUS_INLINE_PIXELS], child[MP_STATUS_MAX_WIDTH * 36];
+    uint8_t small_candidate[MP_STATUS_INLINE_PIXELS], child[MP_STATUS_MAX_WIDTH * MP_PIXELARTICON_MAX_STATUS_HEIGHT];
     struct mp_ui_rect previous = bar->bounds;
     struct mp_ui_row_item row[MP_STATUS_MAX_INDICATORS];
     struct mp_ui_rect boxes[MP_STATUS_MAX_INDICATORS];
@@ -358,22 +389,70 @@ static int rasterize(struct mp_status_bar *bar)
     return changed;
 }
 
+/* Bag items: newest first (leftmost), each shown only while its current width fits the space the
+ * named items leave. Earlier items keep their place; later ones wait. */
+static int bag_pass(struct mp_status_bar *bar, uint64_t now_ms)
+{
+    struct mp_layout_style effective;
+    if (mp_box_layout(&bar->theme.status.box, &bar->theme.status.layout, &effective)) return 0;
+    if (effective.orientation != MP_HORIZONTAL) {
+        for (unsigned i = 0; i < bar->count; ++i) bar->items[i].waiting = 0;
+        return 0;
+    }
+    unsigned limit = window_width(bar, &bar->theme, &effective);
+    if (effective.max_width && effective.max_width < limit) limit = effective.max_width;
+    unsigned padding = effective.padding.left + effective.padding.right, used = padding, named_count = 0, moved = 0;
+    unsigned width[MP_STATUS_MAX_INDICATORS] = {0};
+    for (unsigned i = 0; i < bar->count; ++i) {
+        struct mp_status_bar_item *item = &bar->items[i];
+        struct mp_indicator_metrics metrics;
+        int ok = !item->indicator.ops->measure(item->indicator.context, &bar->theme, &metrics) && valid_metrics(&metrics, &bar->theme);
+        if (!item->bag) { used += item->reserved_width; named_count++; continue; }
+        int wanted = ok && metrics.width && item->enabled && !item->removing;
+        if (wanted && !item->wanted) { item->wanted_ms = now_ms ? now_ms : 1; moved = 1; }
+        item->wanted = wanted; width[i] = wanted ? metrics.width : 0;
+    }
+    if (named_count) used += (named_count - 1) * effective.gap;
+    /* Stable insertion sort of the bag segment: newest wanted_ms first. Items never wanted stay last. */
+    if (moved) for (unsigned i = 1; i < bar->count; ++i) {
+        if (!bar->items[i].bag) continue;
+        struct mp_status_bar_item item = bar->items[i];unsigned w = width[i], j = i;
+        while (j && bar->items[j - 1].bag && bar->items[j - 1].wanted_ms < item.wanted_ms) {
+            bar->items[j] = bar->items[j - 1]; width[j] = width[j - 1]; --j;
+        }
+        bar->items[j] = item; width[j] = w;
+    }
+    int changed = moved;
+    for (unsigned k = bar->count; k--;) {
+        struct mp_status_bar_item *item = &bar->items[k];
+        if (!item->bag) continue;
+        int waiting = 0;
+        if (width[k]) {
+            unsigned need = width[k] + (used > padding ? effective.gap : 0);
+            if (used + need <= limit) used += need; else waiting = 1;
+        }
+        if (item->waiting != waiting) { item->waiting = waiting; changed = 1; }
+    }
+    return changed;
+}
+
 int mp_status_bar_tick(struct mp_status_bar *bar, uint64_t now_ms, int animate)
 {
     mp_ui_clock_begin(&bar->clock, now_ms, animate && bar->theme.status.animations && bar->theme.status.visible);
     int changed = bar->dirty;
+    if (bag_pass(bar, now_ms)) changed = 1;
     unsigned previous_phase = 0;
     for (unsigned i = 0; i < bar->count;) {
         struct mp_status_bar_item *item = &bar->items[i];
         struct mp_indicator_metrics metrics;
         int valid = !item->indicator.ops->measure(item->indicator.context, &bar->theme, &metrics) &&
-            valid_metrics(&metrics, &bar->theme) && metrics.max_width <= item->reserved_width && metrics.height <= item->reserved_height;
+            valid_metrics(&metrics, &bar->theme) && (item->bag || (metrics.max_width <= item->reserved_width && metrics.height <= item->reserved_height));
         struct mp_indicator_frame frame = {0};
         struct mp_ui_clock child_clock;
         mp_ui_clock_begin(&child_clock, now_ms, bar->clock.animate);
         if (valid) item->indicator.ops->tick(item->indicator.context, &bar->theme, &child_clock, &frame);
         else metrics = item->metrics;
-        int visible = valid && frame.visible && !item->removing && item->enabled && bar->theme.status.visible;
+        int visible = valid && frame.visible && !item->waiting && !item->removing && item->enabled && bar->theme.status.visible;
         struct mp_ui_clock event = bar->clock;
         uint64_t epoch = item->removing ? item->remove_ms : frame.visibility_ms;
         if (epoch < item->enabled_ms) epoch = item->enabled_ms;
@@ -438,7 +517,7 @@ int mp_status_bar_paint(struct mp_status_bar *bar, const struct mp_font_surface 
         whole = (struct mp_ui_index_surface){bar->scaled_pixels, bounds.width, bounds.height, bounds.width};
     }
     if (!mp_box_can_index_paint(style)) {
-        if (mp_box_paint(style, surface, bounds, &whole, bar->palette, MP_THEME_COLORS,
+        if (mp_box_paint(style, surface, bounds, &whole, bar->palette, MP_UI_COVERAGE_PALETTE,
             &cache->box, &bar->effects, cache->valid)) return MP_STATUS_NOMEM;
         cache->valid = 1; cache->generation = bar->generation; cache->bounds = bounds;
         ++bar->stats.paints; return 1;
@@ -457,7 +536,7 @@ int mp_status_bar_paint(struct mp_status_bar *bar, const struct mp_font_surface 
             box = mp_ui_rect_union(box, scaled_rect(bar->damage[at].box, scale));
         }
     }
-    if (mp_box_index_paint(style, surface, bounds, &whole, bar->palette, MP_THEME_COLORS, box,
+    if (mp_box_index_paint(style, surface, bounds, &whole, bar->palette, MP_UI_COVERAGE_PALETTE, box,
         &cache->box, cache->valid)) return MP_STATUS_NOMEM;
     cache->valid = 1; cache->generation = bar->generation; cache->bounds = bounds;
     ++bar->stats.paints;

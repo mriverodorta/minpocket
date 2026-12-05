@@ -1,0 +1,7 @@
+#define PAYLOAD_PART 4
+#define PAYLOAD_LBA 188416UL
+#define PAYLOAD_LIMIT_BLOCKS 65536UL
+#define MISC_PART 2
+#define MISC_LBA 24576UL
+#define MISC_BLOCKS 32768UL
+#define PAYLOAD_ADDRESS ((uintptr_t)test_memory)

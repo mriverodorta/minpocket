@@ -2,6 +2,7 @@
 /* Independent providers: this test links no battery, Wi-Fi or service code. */
 #include "status-bar.h"
 #include "status-theme.h"
+#include "pixelarticons.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -66,9 +67,10 @@ int main(void)
 
     mp_status_bar_dispose(&bar);
     assert(!mp_status_bar_init(&bar, &test_theme, 960, 720));
-    struct example examples[9];
-    const char *ids[] = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
-    for (unsigned i = 0; i < 9; ++i)
+    struct example examples[MP_STATUS_MAX_INDICATORS + 1];
+    const char *ids[] = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+                         "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen"};
+    for (unsigned i = 0; i <= MP_STATUS_MAX_INDICATORS; ++i)
         examples[i] = (struct example){.width = 5, .height = 20, .maximum = 5, .visible = 1, .color = 4};
     struct mp_status_indicator indicator = {"one", &operations, &examples[0]};
     assert(mp_status_bar_register(&bar, NULL, 0, 0) == MP_STATUS_INVALID);
@@ -83,17 +85,25 @@ int main(void)
     indicator.ops = &incomplete;
     assert(mp_status_bar_register(&bar, &indicator, 1, 0) == MP_STATUS_INVALID);
     indicator.ops = &operations;
-    for (unsigned i = 1; i < 8; ++i) {
+    for (unsigned i = 1; i < MP_STATUS_MAX_INDICATORS; ++i) {
         indicator = (struct mp_status_indicator){ids[i], &operations, &examples[i]};
         assert(!mp_status_bar_register(&bar, &indicator, i, 0));
     }
-    indicator = (struct mp_status_indicator){ids[8], &operations, &examples[8]};
-    assert(mp_status_bar_register(&bar, &indicator, 8, 0) == MP_STATUS_FULL);
-    assert(bar.count == 8);
+    indicator = (struct mp_status_indicator){ids[MP_STATUS_MAX_INDICATORS], &operations, &examples[MP_STATUS_MAX_INDICATORS]};
+    assert(mp_status_bar_register(&bar, &indicator, MP_STATUS_MAX_INDICATORS, 0) == MP_STATUS_FULL);
+    assert(bar.count == MP_STATUS_MAX_INDICATORS);
+    /* T109: providers the theme does not name are bag items and reserve no width, so a wider gap still fits.
+     * A theme that names them reserves their maximum widths and can be rejected atomically. */
     struct mp_theme rejected = test_theme;
     rejected.status.layout.gap = 64;
+    assert(!mp_status_bar_set_theme(&bar, &rejected));
+    for (unsigned i = 0; i < 8; ++i) rejected.status.indicator_order[i] = ids[i];
+    rejected.status.indicator_order_count = 8; rejected.status.layout.max_width = 100;
     assert(mp_status_bar_set_theme(&bar, &rejected) == MP_STATUS_OVERFLOW);
-    assert(bar.theme.status.layout.gap == 12 && bar.count == 8);
+    assert(bar.theme.status.layout.gap == 64 && bar.count == MP_STATUS_MAX_INDICATORS);
+    assert(!mp_status_bar_set_theme(&bar, &test_theme));
+    for (unsigned i = 8; i < MP_STATUS_MAX_INDICATORS; ++i) assert(!mp_status_bar_unregister(&bar, ids[i], 0));
+    assert(bar.count == 8 && bar.theme.status.layout.gap == 12);
     assert(mp_status_bar_unregister(&bar, "missing", 0) == MP_STATUS_NOT_FOUND);
     /* Removing an item that never appeared retires it immediately. */
     assert(!mp_status_bar_unregister(&bar, "one", 0));
@@ -101,6 +111,8 @@ int main(void)
 
     struct mp_theme narrow = test_theme;
     narrow.status.layout.max_width = 50;
+    narrow.status.indicator_order[0] = "first"; narrow.status.indicator_order[1] = "overflow";
+    narrow.status.indicator_order_count = 2;
     mp_status_bar_dispose(&bar);
     assert(!mp_status_bar_init(&bar, &narrow, 960, 720));
     examples[0].width = examples[0].maximum = examples[1].width = examples[1].maximum = 21;
@@ -109,7 +121,7 @@ int main(void)
     indicator.id = "overflow"; indicator.context = &examples[1];
     assert(mp_status_bar_register(&bar, &indicator, 1, 0) == MP_STATUS_OVERFLOW);
     assert(bar.count == 1 && mp_status_bar_contains(&bar, "first"));
-    examples[1].height = 37;
+    examples[1].height = MP_PIXELARTICON_MAX_STATUS_HEIGHT + 1;
     assert(mp_status_bar_register(&bar, &indicator, 1, 0) == MP_STATUS_INVALID);
 
     mp_status_bar_dispose(&bar);
@@ -191,6 +203,62 @@ int main(void)
     assert(!bar.bounds.width && mp_status_bar_wait_ms(&bar, 6000) == UINT_MAX);
     for (unsigned i=0;i<2;++i) mp_status_bar_cache_dispose(&caches[i]);
     mp_status_bar_dispose(&bar);
-    puts("Registry: independent providers, duplicate/capacity/budget rejection, clipping, ordering, live removal, late insertion, idle deadlines and two-buffer recovery passed.");
+
+    /* T109 bag: the named item keeps its reserved width at the right end; bag items show newest-first to its
+     * left while they fit, and one that does not fit waits until space frees. */
+    struct mp_theme bag_theme = test_theme;
+    bag_theme.status.indicator_order[0] = "clock"; bag_theme.status.indicator_order_count = 1;
+    assert(!mp_status_bar_init(&bar, &bag_theme, 960, 720));
+    examples[0] = (struct example){.width = 30, .height = 20, .maximum = 30, .visible = 1, .color = 4};
+    examples[1] = (struct example){.width = 0, .height = 20, .maximum = 640, .visible = 0, .color = 5};
+    examples[2] = (struct example){.width = 0, .height = 20, .maximum = 640, .visible = 0, .color = 6};
+    indicator = (struct mp_status_indicator){"clock", &operations, &examples[0]};
+    assert(!mp_status_bar_register(&bar, &indicator, 0, 0));
+    indicator = (struct mp_status_indicator){"job-a", &operations, &examples[1]};
+    assert(!mp_status_bar_register(&bar, &indicator, bar.count, 0));
+    indicator = (struct mp_status_indicator){"job-b", &operations, &examples[2]};
+    assert(!mp_status_bar_register(&bar, &indicator, bar.count, 0));
+    assert(!strcmp(bar.items[bar.count - 1].indicator.id, "clock"));
+    unsigned window = bar.theme.status.layout.max_width - bar.theme.status.layout.padding.left - bar.theme.status.layout.padding.right;
+    /* The box border (8px left in this fixture) also takes room; keep 16px of slack. */
+    unsigned fits = window - 30 - 2 * bar.theme.status.layout.gap - 16;
+    examples[1].width = fits / 2; examples[1].visible = 1; examples[1].visibility_ms = 100;
+    mp_status_bar_tick(&bar, 100, 0);
+    examples[2].width = fits / 2 + 40; examples[2].visible = 1; examples[2].visibility_ms = 200;
+    mp_status_bar_tick(&bar, 200, 0);
+    struct mp_ui_rect clock, a, b;
+    assert(!mp_status_bar_item_layout(&bar, "clock", &clock) && !mp_status_bar_item_layout(&bar, "job-a", &a) &&
+           !mp_status_bar_item_layout(&bar, "job-b", &b));
+    assert(clock.width == 30 && a.width == examples[1].width && a.x + (int)a.width < clock.x && !b.width);
+    examples[2].width = fits / 2;
+    mp_status_bar_tick(&bar, 300, 0);
+    assert(!mp_status_bar_item_layout(&bar, "job-a", &a) && !mp_status_bar_item_layout(&bar, "job-b", &b));
+    assert(b.width == examples[2].width && b.x + (int)b.width < a.x);
+    examples[1].width = 0; examples[1].visible = 0; examples[1].visibility_ms = 400;
+    examples[2].width = fits / 2 + 20;
+    mp_status_bar_tick(&bar, 400, 0);
+    assert(!mp_status_bar_item_layout(&bar, "job-b", &b) && b.width == examples[2].width);
+    mp_status_bar_dispose(&bar);
+
+    /* T109 regression: the launcher's default theme names only battery, Wi-Fi and clock, so every app slot
+     * and the activity indicator (160px maximum each) register beside them and the newest one shows. */
+    struct mp_theme launcher_theme = mp_theme_default;
+    launcher_theme.status.transition_ms = 0;
+    assert(!mp_status_bar_init(&bar, &launcher_theme, 960, 720));
+    static struct example launcher[11];
+    static const unsigned named_max[3] = {181, 157, 44}; /* device clock, battery and Wi-Fi maxima */
+    static const char *const launcher_ids[11] = {"clock", "battery", "wifi", "app-1", "app-2", "app-3", "app-4", "app-5", "app-6", "app-7", "activity"};
+    for (unsigned i = 0; i < 11; ++i) {
+        launcher[i] = (struct example){.width = i < 3 ? 40 : 0, .height = 30, .maximum = i < 3 ? named_max[i] : 160, .visible = i < 3, .color = 4};
+        indicator = (struct mp_status_indicator){launcher_ids[i], &operations, &launcher[i]};
+        assert(!mp_status_bar_register(&bar, &indicator, i < 3 ? i : 0, 0));
+    }
+    launcher[4].width = 111; launcher[4].visible = 1; launcher[4].visibility_ms = 10;
+    mp_status_bar_tick(&bar, 10, 0);
+    struct mp_ui_rect job;
+    assert(!mp_status_bar_item_layout(&bar, "app-2", &job) && job.width == 111);
+    assert(!strcmp(bar.items[bar.count - 1].indicator.id, "clock"));
+    mp_status_bar_dispose(&bar);
+    puts("Registry: independent providers, duplicate/capacity/budget rejection, clipping, ordering, live removal, late insertion, idle deadlines, two-buffer recovery and bag placement passed.");
     return 0;
 }

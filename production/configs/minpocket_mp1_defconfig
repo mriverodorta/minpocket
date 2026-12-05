@@ -1,12 +1,14 @@
 BR2_aarch64=y
 BR2_cortex_a55=y
 BR2_TOOLCHAIN_BUILDROOT_MUSL=y
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_MINPOCKET_PATH)/patches"
 BR2_INIT_NONE=y
 BR2_SYSTEM_BIN_SH_NONE=y
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
 BR2_TARGET_GENERIC_HOSTNAME="minpocket"
 BR2_TARGET_GENERIC_ISSUE="MinPocket"
-# BR2_PACKAGE_BUSYBOX is not set
+BR2_PACKAGE_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL_MINPOCKET_PATH)/busybox-app.config"
 BR2_PACKAGE_MINPOCKET_LAUNCHER=y
 BR2_TARGET_ROOTFS_CPIO=y
 BR2_TARGET_ROOTFS_CPIO_GZIP=y
@@ -14,3 +16,37 @@ BR2_TARGET_ROOTFS_CPIO_GZIP=y
 BR2_PACKAGE_UTIL_LINUX=y
 BR2_PACKAGE_UTIL_LINUX_LIBFDISK=y
 BR2_PACKAGE_EXFATPROGS=y
+
+BR2_PACKAGE_TINYALSA=y
+
+BR2_PACKAGE_MINPOCKET_SCRAPER=y
+BR2_PACKAGE_LIBCURL_MBEDTLS=y
+BR2_PACKAGE_LIBARCHIVE=y
+BR2_PACKAGE_E2FSPROGS=y
+BR2_PACKAGE_MINPOCKET_APP_PLATFORM=y
+
+# Optional application runtimes are packaged separately and removed from boot CPIO.
+BR2_PACKAGE_LUA=y
+BR2_PACKAGE_LUA_5_4=y
+BR2_PACKAGE_PYTHON3=y
+BR2_PACKAGE_PYTHON3_PYC_ONLY=y
+
+# Cache slots (todo 1.6): mkfs.erofs for production/build-cache-slot.sh.
+BR2_PACKAGE_HOST_EROFS_UTILS=y
+# On-device cache slot builder (appctl cache-slot build); packed into the platform bundle, not the boot image.
+BR2_PACKAGE_EROFS_UTILS=y
+BR2_PACKAGE_EROFS_UTILS_LZ4=y
+# Network tools in /usr (owner decision 2026-12-02): Wi-Fi (nl80211, internal crypto), iw, SSH server.
+BR2_PACKAGE_LIBNL=y
+BR2_PACKAGE_WPA_SUPPLICANT=y
+BR2_PACKAGE_WPA_SUPPLICANT_NL80211=y
+# Control interface (T001, 2026-12-02): the Wi-Fi configs use `ctrl_interface=`, and the Settings network page, the
+# Wi-Fi event monitor and launchpad-network (wpa_cli) talk to /run/launchpad/network/wpa/wlan0. Without it every config
+# fails to parse and wpa_supplicant exits at once.
+BR2_PACKAGE_WPA_SUPPLICANT_CTRL_IFACE=y
+BR2_PACKAGE_WPA_SUPPLICANT_CLI=y
+BR2_PACKAGE_IW=y
+BR2_PACKAGE_DROPBEAR=y
+# BR2_PACKAGE_DROPBEAR_CLIENT is not set
+BR2_PACKAGE_DROPBEAR_DISABLE_REVERSEDNS=y
+BR2_PACKAGE_WIRELESS_REGDB=y

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+case "${interface:-}" in ''|*[!a-zA-Z0-9_.:-]*) exit 1;; esac
+mkdir -p /run/launchpad/network
+case "${1:-}" in
+ deconfig)
+  ip -4 addr flush dev "$interface"
+  ip -4 route flush dev "$interface" || true
+  rm -f /run/launchpad/network/address
+  ;;
+ bound|renew)
+  ip -4 addr flush dev "$interface"
+  # Flush stale routes before address assignment. Assigning the address creates
+  # the connected route needed to reach both LAN peers and the DHCP gateway.
+  ip -4 route flush dev "$interface" || true
+  ip addr add "$ip/${subnet:-255.255.255.0}" dev "$interface"
+  for gateway in ${router:-}; do ip route add default via "$gateway" dev "$interface"; break; done
+  : > /etc/resolv.conf
+  for server in ${dns:-}; do printf 'nameserver %s\n' "$server" >> /etc/resolv.conf; done
+  printf '%s\n' "$ip" > /run/launchpad/network/address
+  ;;
+esac

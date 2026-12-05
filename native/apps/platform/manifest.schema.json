@@ -1,0 +1,862 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MinPocket application manifest version 1",
+  "description": "MinPocket .app target contract; consult IMPLEMENTATION.md for the qualified subset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "id",
+    "name",
+    "version",
+    "target",
+    "kind",
+    "entry",
+    "requires"
+  ],
+  "properties": {
+    "format": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 96,
+      "pattern": "^[a-z0-9][a-z0-9._-]*[a-z0-9]$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "target": {
+      "const": "minpocket-aarch64-musl-v1"
+    },
+    "kind": {
+      "enum": [
+        "ui",
+        "cli",
+        "service",
+        "emulator"
+      ]
+    },
+    "icon": {
+      "$ref": "#/$defs/path"
+    },
+    "banner": {
+      "$ref": "#/$defs/path"
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "cwd": {
+          "oneOf": [
+            {
+              "const": "."
+            },
+            {
+              "$ref": "#/$defs/path"
+            }
+          ],
+          "default": "."
+        },
+        "interpreter": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9.-]*:[a-zA-Z0-9][a-zA-Z0-9._+-]*$"
+        }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "required": [
+        "base"
+      ],
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9.-]*$"
+      },
+      "properties": {
+        "base": {
+          "const": 1
+        }
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "runtime_minimums": {
+      "type": "object",
+      "description": "Optional minimum release for a runtime already named in requires.",
+      "maxProperties": 32,
+      "propertyNames": {
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9.-]*$",
+        "not": {
+          "const": "base"
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-zA-Z0-9._-]+$"
+      }
+    },
+    "background": {
+      "type": "boolean",
+      "default": false
+    },
+    "integration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display": {
+          "enum": [
+            "none",
+            "minpocket-v1",
+            "sdl2-v1"
+          ],
+          "default": "none"
+        },
+        "audio": {
+          "enum": [
+            "none",
+            "minpocket-v1"
+          ],
+          "default": "none"
+        },
+        "tray": {
+          "type": "boolean",
+          "default": false
+        },
+        "events": {
+          "type": "boolean",
+          "default": false
+        },
+        "watch": {
+          "type": "boolean",
+          "default": false
+        },
+        "schedule": {
+          "type": "boolean",
+          "default": false
+        },
+        "library_read": {
+          "type": "boolean",
+          "default": false
+        },
+        "background_audio": {
+          "type": "boolean",
+          "default": false
+        },
+        "resident": {
+          "type": "boolean",
+          "default": false,
+          "description": "Optional managed resident emulator lifecycle; requires emulator, background and direct_av."
+        },
+        "direct_av": {
+          "type": "boolean",
+          "default": false,
+          "description": "Qualified native AV grant; current implementation restricts this to system RetroArch."
+        }
+      }
+    },
+    "extensions": {
+      "type": "object"
+    },
+    "restart": {
+      "enum": [
+        "never",
+        "on-failure"
+      ],
+      "default": "never"
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        },
+        "daily": {
+          "type": "string",
+          "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "on_event": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        }
+      }
+    },
+    "startup_cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "files"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "files": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,62}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 16,
+      "description": "Optional verified executable modules. The installer additionally rejects duplicate paths and validates exact file size/digest.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "pattern": "^[a-z0-9._-]+$",
+        "not": {
+          "enum": [
+            ".",
+            ".."
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1023,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16777216
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "runtime_images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "profiles"
+      ],
+      "description": "Optional installed runtime-image declaration. The installer additionally checks exact SHA256 verity tree geometry, total bytes, unique backing paths/labels, Root ownership, ancestry, size and link counts. Managed activation is separately gated.",
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "profiles": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63,
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "images"
+            ],
+            "properties": {
+              "images": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "tree",
+                    "data_bytes",
+                    "tree_bytes",
+                    "root",
+                    "salt",
+                    "objects"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*$"
+                    },
+                    "tree": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*$"
+                    },
+                    "data_bytes": {
+                      "type": "integer",
+                      "minimum": 8192,
+                      "maximum": 536870912,
+                      "multipleOf": 4096
+                    },
+                    "tree_bytes": {
+                      "type": "integer",
+                      "minimum": 4096,
+                      "maximum": 8388608,
+                      "multipleOf": 4096
+                    },
+                    "root": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "salt": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "objects": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 16,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "path",
+                          "kind",
+                          "bytes"
+                        ],
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 63,
+                            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+                          },
+                          "path": {
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 255,
+                                "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*$"
+                              },
+                              {
+                                "const": "."
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "enum": [
+                              "file",
+                              "directory"
+                            ]
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 268435456
+                          }
+                        },
+                        "allOf": [
+                          {
+                            "if": {
+                              "properties": {
+                                "kind": {
+                                  "const": "file"
+                                }
+                              }
+                            },
+                            "then": {
+                              "properties": {
+                                "bytes": {
+                                  "minimum": 1
+                                },
+                                "path": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 255,
+                                  "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*$"
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "if": {
+                              "properties": {
+                                "kind": {
+                                  "const": "directory"
+                                }
+                              }
+                            },
+                            "then": {
+                              "properties": {
+                                "bytes": {
+                                  "const": 0
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "worker": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "Package-relative executable started with the app as the app user (SEQPACKET channel: fd 3 in the worker, fd 5 in the app)."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "service"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "background"
+        ],
+        "properties": {
+          "background": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "ui",
+              "emulator"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "display"
+            ],
+            "properties": {
+              "display": {
+                "enum": [
+                  "minpocket-v1",
+                  "sdl2-v1"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "integration": {
+            "properties": {
+              "display": {
+                "const": "none"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "display"
+            ],
+            "properties": {
+              "display": {
+                "const": "sdl2-v1"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requires": {
+            "required": [
+              "sdl2"
+            ],
+            "properties": {
+              "sdl2": {
+                "const": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "schedule"
+            ],
+            "properties": {
+              "schedule": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "background"
+        ],
+        "properties": {
+          "background": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "restart"
+        ],
+        "properties": {
+          "restart": {
+            "const": "on-failure"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "background"
+        ],
+        "properties": {
+          "background": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "activation"
+        ],
+        "properties": {
+          "activation": {
+            "anyOf": [
+              {
+                "required": [
+                  "interval_seconds"
+                ]
+              },
+              {
+                "required": [
+                  "daily"
+                ]
+              },
+              {
+                "required": [
+                  "on_event"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "background"
+        ],
+        "properties": {
+          "background": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "activation"
+        ],
+        "properties": {
+          "activation": {
+            "anyOf": [
+              {
+                "required": [
+                  "interval_seconds"
+                ]
+              },
+              {
+                "required": [
+                  "daily"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "schedule"
+            ],
+            "properties": {
+              "schedule": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "activation"
+        ],
+        "properties": {
+          "activation": {
+            "required": [
+              "on_event"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "events"
+            ],
+            "properties": {
+              "events": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "background_audio"
+            ],
+            "properties": {
+              "background_audio": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "background"
+        ],
+        "properties": {
+          "background": {
+            "const": true
+          },
+          "integration": {
+            "required": [
+              "audio"
+            ],
+            "properties": {
+              "audio": {
+                "const": "minpocket-v1"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "display"
+            ],
+            "properties": {
+              "display": {
+                "const": "minpocket-v1"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requires": {
+            "required": [
+              "minpocket-sdk"
+            ],
+            "properties": {
+              "minpocket-sdk": {
+                "const": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "integration"
+        ],
+        "properties": {
+          "integration": {
+            "required": [
+              "resident"
+            ],
+            "properties": {
+              "resident": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "background"
+        ],
+        "properties": {
+          "kind": {
+            "const": "emulator"
+          },
+          "background": {
+            "const": true
+          },
+          "integration": {
+            "required": [
+              "direct_av",
+              "display"
+            ],
+            "properties": {
+              "direct_av": {
+                "const": true
+              },
+              "display": {
+                "const": "minpocket-v1"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "Normalized relative POSIX path; installer must additionally validate extraction and symlinks.",
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[^\\\\\\u0000-\\u001f/]+(?:/[^\\\\\\u0000-\\u001f/]+)*$"
+    }
+  }
+}

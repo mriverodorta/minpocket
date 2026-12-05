@@ -1,0 +1,10 @@
+prefix=@PREFIX@
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: MinPocket UI
+Description: Native controller-driven MinPocket widgets
+Version: 1.17.0
+Requires: minpocket
+Libs: -L${libdir} -lminpocket-ui
+Cflags: -I${includedir}
