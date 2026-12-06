@@ -150,6 +150,8 @@ failed:
 int mp1_display_open(struct mp1_display *display)
 {
     *display = (struct mp1_display){ .fd = -1, .game_fd = -1, .game_volume_fd = -1 };
+    for (unsigned i = 0; i < MP1_OVERLAYS; ++i)
+        display->overlay[i].fd = -1;
     for (unsigned i = 0; i < 8; ++i) {
         char path[32];
         snprintf(path, sizeof path, "/dev/dri/card%u", i);
@@ -387,38 +389,8 @@ int mp1_display_open_game(struct mp1_display *display, int *volume_fd)
     return display->game_fd;
 }
 
-static int atomic_volume_plane(int fd, uint32_t plane, const uint32_t properties[10],
-                               const uint64_t values[10], uint32_t flags)
-{
-    drmModeAtomicReq *request = drmModeAtomicAlloc();
-    if (!request)
-        return -1;
-    int result = 0;
-    for (unsigned i = 0; i < 10 && !result; ++i)
-        if (!properties[i] || drmModeAtomicAddProperty(request, plane, properties[i], values[i]) < 0)
-            result = -1;
-    if (!result)
-        result = drmModeAtomicCommit(fd, request, flags, NULL);
-    drmModeAtomicFree(request);
-    return result;
-}
-
-static int set_volume_plane(struct mp1_display *display, uint32_t plane,
-                            const uint64_t values[10], uint32_t flags)
-{
-    if (!display->game_overlay_legacy)
-        return atomic_volume_plane(display->game_fd, plane, display->game_overlay_props, values, flags);
-    return drmModeSetPlane(display->game_fd, plane, values[1], values[0], 0,
-                           values[2], values[3], values[4], values[5],
-                           values[6], values[7], values[8], values[9]);
-}
-
-static void hide_game_overlay(struct mp1_display *display, uint32_t flags)
-{
-    if (display->game_overlay_visible &&
-        !set_volume_plane(display, display->game_overlay_plane, (const uint64_t[10]){0}, flags))
-        display->game_overlay_visible = 0;
-}
+static void hide_overlays(struct mp1_display *display, uint32_t flags);
+static void release_overlay(struct mp1_overlay *overlay);
 
 void mp1_display_drop_game_frame(struct mp1_display *display)
 {
@@ -443,7 +415,10 @@ static int game_focus(struct mp1_display *display, int focused, int keep_frame)
     if (focused) {
         if (display->flip_pending && !mp1_display_wait_refresh(display))
             mp1_display_dispatch(display);
-        if (display->flip_pending || drmDropMaster(display->fd))
+        if (display->flip_pending)
+            return -1;
+        hide_overlays(display, 0);
+        if (drmDropMaster(display->fd))
             return -1;
         display->show_pending = 0;
         if (drmSetMaster(display->game_fd)) {
@@ -462,7 +437,7 @@ static int game_focus(struct mp1_display *display, int focused, int keep_frame)
                 ++display->game_frame_serial;
             }
         }
-        hide_game_overlay(display, 0);
+        hide_overlays(display, 0);
         if (display->game_volume)
             __atomic_store_n(&display->game_volume->y, -MP1_VOLUME_HEIGHT, __ATOMIC_RELEASE);
         if (drmDropMaster(display->game_fd) || drmSetMaster(display->fd))
@@ -548,9 +523,9 @@ void mp1_display_close_game(struct mp1_display *display)
         display->show_pending = 0;
         mp1_display_show(display);
     }
-    for (unsigned i = 0; i < 2; ++i)
-        if (display->game_overlay[i].pixels)
-            munmap(display->game_overlay[i].pixels, display->game_overlay[i].size);
+    for (unsigned i = 0; i < MP1_OVERLAYS; ++i)
+        if (display->overlay[i].fd == display->game_fd)
+            release_overlay(&display->overlay[i]);
     close(display->game_fd);
     display->game_fd = -1;
     if (display->game_volume) {
@@ -559,25 +534,21 @@ void mp1_display_close_game(struct mp1_display *display)
         display->game_volume = NULL;
         display->game_volume_fd = -1;
     }
-    memset(display->game_overlay, 0, sizeof display->game_overlay);
-    display->game_overlay_visible = 0;
-    display->game_overlay_plane = 0;
-    display->game_overlay_front = 0;
-    display->game_overlay_retries = 0;
-    display->game_overlay_legacy = 0;
     if (display->game_active && !drmSetMaster(display->fd)) {
         display->game_active = 0;
         (void)mp1_display_show(display);
     }
 }
 
-static int volume_plane_properties(int fd, const drmModePlane *plane, unsigned crtc_index,
-                                   uint32_t properties[10])
+/* Overlay planes (system surfaces). The plane state and the buffers belong to the DRM file that is master: the
+ * launcher's own file while Home or an app is shown, the game's file while a game owns the display. */
+static int overlay_plane_properties(int fd, const drmModePlane *plane, unsigned crtc_index, uint32_t format,
+                                    uint32_t properties[10])
 {
     if (!(plane->possible_crtcs & (1u << crtc_index)) || plane->crtc_id)
         return 0;
     unsigned i = 0;
-    while (i < plane->count_formats && plane->formats[i] != DRM_FORMAT_XRGB8888)
+    while (i < plane->count_formats && plane->formats[i] != format)
         ++i;
     if (i == plane->count_formats)
         return 0;
@@ -585,12 +556,23 @@ static int volume_plane_properties(int fd, const drmModePlane *plane, unsigned c
     const char *names[] = {"FB_ID", "CRTC_ID", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
                            "SRC_X", "SRC_Y", "SRC_W", "SRC_H"};
     memset(properties, 0, 10 * sizeof *properties);
-    int overlay = 0;
+    int overlay = 0, linear = 1;
     for (i = 0; props && i < props->count_props; ++i) {
         drmModePropertyRes *prop = drmModeGetProperty(fd, props->props[i]);
         if (prop) {
             if (!strcmp(prop->name, "type"))
                 overlay = props->prop_values[i] == DRM_PLANE_TYPE_OVERLAY;
+            /* The plane must take this format as a linear buffer: the RK3566 Cluster window lists it for AFBC only. */
+            if (!strcmp(prop->name, "IN_FORMATS")) {
+                drmModePropertyBlobRes *blob = drmModeGetPropertyBlob(fd, (uint32_t)props->prop_values[i]);
+                if (blob) {
+                    drmModeFormatModifierIterator iterator = { 0 };
+                    linear = 0;
+                    while (!linear && drmModeFormatModifierBlobIterNext(blob, &iterator))
+                        linear = iterator.fmt == format && iterator.mod == DRM_FORMAT_MOD_LINEAR;
+                    drmModeFreePropertyBlob(blob);
+                }
+            }
             for (unsigned j = 0; j < 10; ++j)
                 if (!strcmp(prop->name, names[j]))
                     properties[j] = prop->prop_id;
@@ -598,17 +580,231 @@ static int volume_plane_properties(int fd, const drmModePlane *plane, unsigned c
         drmModeFreeProperty(prop);
     }
     drmModeFreeObjectProperties(props);
-    return overlay;
+    return overlay && linear;
 }
 
+static int set_overlay_plane(const struct mp1_overlay *overlay, uint32_t plane, const uint64_t values[10],
+                             uint32_t flags)
+{
+    if (overlay->legacy)
+        return drmModeSetPlane(overlay->fd, plane, values[1], values[0], 0, values[2], values[3], values[4],
+                               values[5], values[6], values[7], values[8], values[9]);
+    drmModeAtomicReq *request = drmModeAtomicAlloc();
+    if (!request)
+        return -1;
+    int result = 0;
+    for (unsigned i = 0; i < 10 && !result; ++i)
+        if (!overlay->props[i] || drmModeAtomicAddProperty(request, plane, overlay->props[i], values[i]) < 0)
+            result = -1;
+    if (!result)
+        result = drmModeAtomicCommit(overlay->fd, request, flags, NULL);
+    drmModeAtomicFree(request);
+    return result;
+}
+
+static int hide_overlay(struct mp1_overlay *overlay, uint32_t flags)
+{
+    if (overlay->visible && !set_overlay_plane(overlay, overlay->plane, (const uint64_t[10]){0}, flags))
+        overlay->visible = 0;
+    return overlay->visible ? -1 : 0;
+}
+
+static void hide_overlays(struct mp1_display *display, uint32_t flags)
+{
+    for (unsigned i = 0; i < MP1_OVERLAYS; ++i)
+        hide_overlay(&display->overlay[i], flags);
+}
+
+/* Frees the slot's buffers in its file (the file closing frees them too) and forgets the plane. */
+static void release_overlay(struct mp1_overlay *overlay)
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        struct mp1_frame *frame = &overlay->frame[i];
+        if (frame->pixels)
+            munmap(frame->pixels, frame->size);
+        if (frame->fb)
+            drmModeRmFB(overlay->fd, frame->fb);
+        if (frame->handle) {
+            struct drm_mode_destroy_dumb handle = { .handle = frame->handle };
+            (void)ioctl(overlay->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &handle);
+        }
+    }
+    *overlay = (struct mp1_overlay){ .fd = -1 };
+}
+
+static int create_overlay_frame(int fd, struct mp1_frame *frame, unsigned width, unsigned height, unsigned format)
+{
+    if (format == MP1_OVERLAY_OPAQUE)
+        return create_frame(fd, frame, width, height, NULL);
+    struct drm_mode_create_dumb buffer = { .width = width, .height = height, .bpp = 32 };
+    if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &buffer))
+        return -1;
+    uint32_t handles[4] = { buffer.handle }, pitches[4] = { buffer.pitch }, offsets[4] = { 0 }, fb = 0;
+    struct drm_mode_map_dumb map = { .handle = buffer.handle };
+    void *pixels = MAP_FAILED;
+    if (buffer.pitch >= width * sizeof(uint32_t) &&
+        !drmModeAddFB2(fd, width, height, DRM_FORMAT_ARGB8888, handles, pitches, offsets, &fb, 0) &&
+        !ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &map))
+        pixels = mmap(NULL, buffer.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, map.offset);
+    if (pixels == MAP_FAILED) {
+        if (fb)
+            drmModeRmFB(fd, fb);
+        struct drm_mode_destroy_dumb handle = { .handle = buffer.handle };
+        (void)ioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &handle);
+        return -1;
+    }
+    *frame = (struct mp1_frame){ .fb = fb, .pitch = buffer.pitch, .handle = buffer.handle,
+                                 .size = buffer.size, .pixels = pixels };
+    return 0;
+}
+
+int mp1_display_overlay_visible(const struct mp1_display *display, unsigned slot)
+{
+    return slot < MP1_OVERLAYS && display->overlay[slot].visible;
+}
+
+int mp1_display_overlay_hide(struct mp1_display *display, unsigned slot)
+{
+    if (slot >= MP1_OVERLAYS)
+        return -1;
+    return hide_overlay(&display->overlay[slot], DRM_MODE_ATOMIC_NONBLOCK);
+}
+
+int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, int y, unsigned width,
+                             unsigned height, unsigned format, void (*paint)(const struct mp_font_surface *, void *),
+                             void *context)
+{
+    if (slot >= MP1_OVERLAYS || !width || !height || width > MP1_WIDTH || height > MP1_HEIGHT || format > 1)
+        return -1;
+    struct mp1_overlay *overlay = &display->overlay[slot];
+    int fd = display->game_active ? display->game_fd : display->fd;
+    if (fd < 0)
+        return -1;
+    /* Visible part, landscape. */
+    int x0 = x < 0 ? -x : 0, y0 = y < 0 ? -y : 0;
+    int x1 = x + (int)width > MP1_WIDTH ? MP1_WIDTH - x : (int)width;
+    int y1 = y + (int)height > MP1_HEIGHT ? MP1_HEIGHT - y : (int)height;
+    if (x1 <= x0 || y1 <= y0)
+        return mp1_display_overlay_hide(display, slot);
+    if (overlay->fd != fd) {
+        if (overlay->fd >= 0 && overlay->fd != display->fd && overlay->fd != display->game_fd)
+            *overlay = (struct mp1_overlay){ .fd = -1 }; /* its file is gone, and the buffers with it */
+        else if (overlay->fd >= 0) {
+            hide_overlay(overlay, 0);
+            release_overlay(overlay);
+        }
+        overlay->fd = fd;
+        overlay->legacy = drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0;
+    }
+    if (overlay->width != width || overlay->height != height || overlay->format != format) {
+        if (hide_overlay(overlay, 0))
+            return -1;
+        struct mp1_overlay kept = *overlay;
+        release_overlay(overlay);
+        overlay->fd = kept.fd;
+        overlay->legacy = kept.legacy;
+        if (kept.format == format) { /* the plane was chosen for this format; keep it */
+            overlay->plane = kept.plane;
+            memcpy(overlay->props, kept.props, sizeof kept.props);
+        }
+        overlay->width = width, overlay->height = height, overlay->format = format;
+    }
+    if (!paint && !overlay->painted)
+        return -1;
+    /* A nonblocking plane update on the launcher's CRTC would collide with its pending flip. */
+    if (!display->game_active && display->flip_pending)
+        return -1;
+    unsigned back = paint ? overlay->front ^ 1 : overlay->front;
+    struct mp1_frame *frame = &overlay->frame[back];
+    /* The buffer is portrait: landscape column x is buffer row width - 1 - x, landscape row y is buffer column y. */
+    if (!frame->fb && create_overlay_frame(fd, frame, height, width, format))
+        return -1;
+    if (paint) {
+        memset(frame->pixels, 0, (size_t)frame->pitch * width);
+        struct mp_font_surface surface = {
+            .pixels = (uint32_t *)((char *)frame->pixels + (size_t)(width - 1) * frame->pitch),
+            .width = width, .height = height,
+            .x_stride = -(ptrdiff_t)(frame->pitch / sizeof(uint32_t)), .y_stride = 1
+        };
+        paint(&surface, context);
+    }
+    unsigned visible_w = (unsigned)(y1 - y0), visible_h = (unsigned)(x1 - x0);
+    const uint64_t values[] = {
+        frame->fb, display->crtc, (unsigned)(y + y0), (unsigned)(MP1_WIDTH - x - x1), visible_w, visible_h,
+        (uint64_t)y0 << 16, (uint64_t)(width - (unsigned)x1) << 16, (uint64_t)visible_w << 16,
+        (uint64_t)visible_h << 16
+    };
+    uint32_t format_code = format == MP1_OVERLAY_ALPHA ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888;
+    int result = -1, tried = 0;
+    /* A hidden slot keeps its plane only until a visible slot needs it: the MP1 has one overlay plane that takes
+     * linear buffers (the other overlay window accepts AFBC only). */
+    for (unsigned i = 0; overlay->plane && i < MP1_OVERLAYS; ++i)
+        if (i != slot && display->overlay[i].visible && display->overlay[i].plane == overlay->plane)
+            overlay->plane = 0;
+    if (overlay->plane) {
+        tried = 1;
+        result = set_overlay_plane(overlay, overlay->plane, values, DRM_MODE_ATOMIC_NONBLOCK);
+    } else {
+        uint32_t taken[MP1_OVERLAYS];
+        for (unsigned i = 0; i < MP1_OVERLAYS; ++i)
+            taken[i] = i == slot || !display->overlay[i].visible ? 0 : display->overlay[i].plane;
+        drmModePlaneRes *planes = drmModeGetPlaneResources(fd);
+        for (unsigned i = 0; planes && i < planes->count_planes; ++i) {
+            uint32_t id = planes->planes[i];
+            int used = 0;
+            for (unsigned j = 0; j < MP1_OVERLAYS; ++j)
+                used |= taken[j] == id;
+            drmModePlane *plane = used ? NULL : drmModeGetPlane(fd, id);
+            int suitable = plane && overlay_plane_properties(fd, plane, display->crtc_index, format_code,
+                                                             overlay->props);
+            drmModeFreePlane(plane);
+            if (!suitable)
+                continue;
+            tried = 1;
+            result = set_overlay_plane(overlay, id, values, DRM_MODE_ATOMIC_NONBLOCK);
+            if (!result) {
+                overlay->plane = id;
+                for (unsigned j = 0; j < MP1_OVERLAYS; ++j)
+                    if (j != slot && display->overlay[j].plane == id)
+                        display->overlay[j].plane = 0; /* hidden there; it chooses again when shown */
+                break;
+            }
+        }
+        drmModeFreePlaneResources(planes);
+    }
+    if (!result) {
+        overlay->front = back;
+        overlay->visible = 1;
+        overlay->painted = 1;
+        overlay->retries = 0;
+    } else if (tried && !overlay->legacy && ++overlay->retries >= 8) { /* not when every plane was taken */
+        /* Some Rockchip plane assignments only accept the legacy update ioctl
+         * while RetroArch presents through the legacy page-flip interface. */
+        overlay->legacy = 1;
+    }
+    return result;
+}
+
+struct volume_paint {
+    void (*paint)(const struct mp_font_surface *, int, int, int);
+    int volume;
+};
+
+static void paint_volume(const struct mp_font_surface *surface, void *context)
+{
+    const struct volume_paint *volume = context;
+    volume->paint(surface, 0, 0, volume->volume);
+}
+
+/* The volume indicator: drawn by RetroArch through the shared panel when it consumes it, otherwise on the
+ * MP1_OVERLAY_VOLUME plane over Home, an app or a game. */
 int mp1_display_volume(struct mp1_display *display, int y, int volume,
                       void (*paint)(const struct mp_font_surface *, int, int, int))
 {
-    if (!display->game_active)
-        return -1;
     struct mp_direct_volume *panel = display->game_volume;
-    if (panel && __atomic_load_n(&panel->consumer_version, __ATOMIC_ACQUIRE) == MP_VOLUME_PANEL_VERSION) {
-        hide_game_overlay(display, DRM_MODE_ATOMIC_NONBLOCK);
+    if (display->game_active && panel &&
+        __atomic_load_n(&panel->consumer_version, __ATOMIC_ACQUIRE) == MP_VOLUME_PANEL_VERSION) {
+        int hidden = mp1_display_overlay_hide(display, MP1_OVERLAY_VOLUME);
         if (y > -MP1_VOLUME_HEIGHT && volume != display->game_volume_percent) {
             uint32_t picture = __atomic_load_n(&panel->picture, __ATOMIC_RELAXED) + 1;
             if (!picture)
@@ -627,60 +823,18 @@ int mp1_display_volume(struct mp1_display *display, int y, int volume,
             display->game_volume_percent = volume;
         }
         __atomic_store_n(&panel->y, y, __ATOMIC_RELEASE);
-        return display->game_overlay_visible ? -1 : 0;
+        return hidden;
     }
-    if (y <= -MP1_VOLUME_HEIGHT) {
-        hide_game_overlay(display, DRM_MODE_ATOMIC_NONBLOCK);
-        return display->game_overlay_visible ? -1 : 0;
-    }
-    int fd = display->game_fd;
-    unsigned back = display->game_overlay_front ^ 1;
-    struct mp1_frame *frame = &display->game_overlay[back];
-    if (!frame->fb && create_frame(fd, frame, MP1_VOLUME_HEIGHT, MP1_VOLUME_WIDTH, NULL))
-        return -1;
-    struct mp_font_surface surface = {
-        .pixels = (uint32_t *)((char *)frame->pixels + (MP1_VOLUME_WIDTH - 1) * frame->pitch),
-        .width = MP1_VOLUME_WIDTH, .height = MP1_VOLUME_HEIGHT,
-        .x_stride = -(ptrdiff_t)(frame->pitch / sizeof(uint32_t)), .y_stride = 1
-    };
-    paint(&surface, 0, 0, volume);
-    int crop = y < 0 ? -y : 0;
-    unsigned visible = MP1_VOLUME_HEIGHT - crop;
-    const uint64_t values[] = {
-        frame->fb, display->crtc, (unsigned)(y + crop), MP1_WIDTH - MP1_VOLUME_X - MP1_VOLUME_WIDTH,
-        visible, MP1_VOLUME_WIDTH, (unsigned)crop << 16, 0, visible << 16, MP1_VOLUME_WIDTH << 16
-    };
-    int result = -1;
-    if (display->game_overlay_plane) {
-        result = set_volume_plane(display, display->game_overlay_plane, values, DRM_MODE_ATOMIC_NONBLOCK);
-    } else {
-        if (!display->game_overlay_legacy && drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1))
-            display->game_overlay_legacy = 1;
-        drmModePlaneRes *planes = drmModeGetPlaneResources(fd);
-        for (unsigned i = 0; planes && i < planes->count_planes; ++i) {
-            uint32_t id = planes->planes[i];
-            drmModePlane *plane = drmModeGetPlane(fd, id);
-            int suitable = plane && volume_plane_properties(fd, plane, display->crtc_index,
-                                                            display->game_overlay_props);
-            drmModeFreePlane(plane);
-            if (!suitable)
-                continue;
-            result = set_volume_plane(display, id, values, DRM_MODE_ATOMIC_NONBLOCK);
-            if (!result) {
-                display->game_overlay_plane = id;
-                break;
-            }
-        }
-        drmModeFreePlaneResources(planes);
-    }
-    if (!result) {
-        display->game_overlay_front = back;
-        display->game_overlay_visible = 1;
-        display->game_overlay_retries = 0;
-    } else if (!display->game_overlay_legacy && ++display->game_overlay_retries >= 8) {
-        /* Some Rockchip plane assignments only accept the legacy update ioctl
-         * while RetroArch presents through the legacy page-flip interface. */
-        display->game_overlay_legacy = 1;
-    }
+    if (y <= -MP1_VOLUME_HEIGHT)
+        return mp1_display_overlay_hide(display, MP1_OVERLAY_VOLUME);
+    struct volume_paint context = { paint, volume };
+    const struct mp1_overlay *overlay = &display->overlay[MP1_OVERLAY_VOLUME];
+    int fd = display->game_active ? display->game_fd : display->fd;
+    int repaint = volume + 1 != display->overlay_volume || overlay->fd != fd || !overlay->painted;
+    int result = mp1_display_overlay_show(display, MP1_OVERLAY_VOLUME, MP1_VOLUME_X, y, MP1_VOLUME_WIDTH,
+                                          MP1_VOLUME_HEIGHT, MP1_OVERLAY_OPAQUE, repaint ? paint_volume : NULL,
+                                          &context);
+    if (!result)
+        display->overlay_volume = volume + 1;
     return result;
 }

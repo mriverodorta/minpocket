@@ -26,6 +26,12 @@ int main(void)
   assert(!mp_client_begin_frame(c));assert(mp_client_poll(c,&e,1000)==1&&e.type==MP_EVENT_FOCUS&&e.a==1);assert(mp_client_begin_frame(c));
   assert(!mp_client_clear(c,0x24283b));assert(!mp_client_rect(c,-2,-2,4,4,0x7dcfff));assert(!mp_client_rect(c,INT_MAX,INT_MAX,INT_MAX,INT_MAX,0));assert(!mp_client_rect(c,INT_MIN,0,INT_MAX,INT_MAX,0));
   assert(!mp_client_present(c));assert(!mp_client_begin_frame(c));assert(mp_client_poll(c,&e,1000)==1&&e.type==MP_EVENT_FRAME_DONE);assert(mp_client_begin_frame(c));
+  /* SDK 1.14.0: damage-aware presents. */
+  const mp_present_rect two[2]={{10,20,30,40},{0,0,0,5}},nine[9]={{100,100,10,10},{5,6,1,1},{0,0,1,1},{0,0,1,1},{0,0,1,1},{0,0,1,1},{0,0,1,1},{0,0,1,1},{500,700,20,20}};
+  assert(mp_client_present_damage(c,two,1,4)==-1&&errno==EINVAL);assert(mp_client_present_damage(c,NULL,2,0)==-1&&errno==EINVAL);
+  assert(!mp_client_present_damage(c,two,2,MP_PRESENT_PORTRAIT));assert(mp_client_poll(c,&e,1000)==1&&e.type==MP_EVENT_FRAME_DONE);
+  assert(!mp_client_present_damage(c,nine,9,0));assert(mp_client_poll(c,&e,1000)==1&&e.type==MP_EVENT_FRAME_DONE);
+  assert(!mp_client_present_damage(c,NULL,0,0));assert(mp_client_poll(c,&e,1000)==1&&e.type==MP_EVENT_FRAME_DONE);
   assert(mp_client_audio(c,NULL,480)==-1);int16_t audio[960]={0};assert(mp_client_audio(c,audio,479)==-1);assert(!mp_client_audio(c,audio,480));assert(!mp_client_tray_text(c,0,"SDK",1));
   assert(!mp_client_progress(c,45,"Progress"));
   assert(mp_client_notify(c,MP_NOTIFICATION_ERROR,"",NULL)==-1 && errno==EINVAL);
@@ -40,7 +46,14 @@ int main(void)
   assert(mp_client_system_data(c,text,sizeof text)==0);
   assert(!mp_client_home(c));mp_client_close(c);_exit(0);
  }
- close(pair[1]);close(channel);close(buffer);receive(pair[0],MP_APP_HELLO);send_event(pair[0],MP_APP_FOCUS,1,0);struct mp_packet p=receive(pair[0],MP_APP_FRAME);assert(memory->pixels[0][0]==0x7dcfff&&memory->pixels[0][2]==0x24283b&&memory->pixels[0][MP_APP_PIXELS-1]==0x24283b);send_event(pair[0],MP_APP_ACK,0,p.serial);receive(pair[0],MP_APP_PCM);receive(pair[0],MP_APP_TRAY_TEXT);receive(pair[0],MP_APP_PROGRESS);
+ close(pair[1]);close(channel);close(buffer);receive(pair[0],MP_APP_HELLO);send_event(pair[0],MP_APP_FOCUS,1,0);struct mp_packet p=receive(pair[0],MP_APP_FRAME);assert(memory->pixels[0][0]==0x7dcfff&&memory->pixels[0][2]==0x24283b&&memory->pixels[0][MP_APP_PIXELS-1]==0x24283b);send_event(pair[0],MP_APP_ACK,0,p.serial);
+ /* Damage: the empty rectangle is dropped; nine are merged into one bounding box; none means the whole frame. */
+ p=receive(pair[0],MP_APP_FRAME);assert(p.a==1&&p.b==(MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE)&&p.c==1);
+ {struct mp_frame_rect r;memcpy(&r,p.text,sizeof r);assert(r.x==10&&r.y==20&&r.width==30&&r.height==40);}send_event(pair[0],MP_APP_ACK,0,p.serial);
+ p=receive(pair[0],MP_APP_FRAME);assert(p.a==0&&p.b==MP_FRAME_DAMAGE&&p.c==1);
+ {struct mp_frame_rect r;memcpy(&r,p.text,sizeof r);assert(r.x==0&&r.y==0&&r.width==520&&r.height==720);}send_event(pair[0],MP_APP_ACK,0,p.serial);
+ p=receive(pair[0],MP_APP_FRAME);assert(p.a==1&&p.b==0&&p.c==0);send_event(pair[0],MP_APP_ACK,0,p.serial);
+ receive(pair[0],MP_APP_PCM);receive(pair[0],MP_APP_TRAY_TEXT);receive(pair[0],MP_APP_PROGRESS);
  p=receive(pair[0],MP_APP_NOTIFY);assert(p.a==MP_NOTIFICATION_INFO&&p.b==6&&!p.c&&!strcmp(p.text,"Copied"));
  p=receive(pair[0],MP_APP_NOTIFY);assert(p.a==MP_NOTIFICATION_WARNING&&p.b==4&&p.c&&!strcmp(p.text,"Wait")&&(uint8_t)p.text[5]==255);
  p=receive(pair[0],MP_APP_SYSTEM_REQUEST);assert(p.serial==77&&p.a==MP_SYSTEM_CLIPBOARD_GET&&p.c==0);

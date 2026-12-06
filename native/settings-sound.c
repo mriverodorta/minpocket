@@ -25,7 +25,6 @@ unsigned mp_sv_sound_rows(int advanced,const struct mp_sv_snapshot *s,struct mp_
    v=row(r,&n,"Notification volume",s->ready?"":"Loading","Adjust notification sound volume in five-percent steps. Device volume still controls the final output.",s->ready?MP_SV_SLIDER:MP_SV_READ,MP_SV_NOTIFICATION_VOLUME);v->value=s->notification_volume;v->minimum=0;v->maximum=100;v->step=5;if(s->ready)snprintf(v->text,sizeof v->text,"%d%%",s->notification_volume);
    v=row(r,&n,"Notification sound",mp_notification_sound_name(s->notification_tone),"Choose the sound for notifications. Arrival is the default. Games keep exclusive audio ownership.",s->ready?MP_SV_CHOICE:MP_SV_READ,MP_SV_NOTIFICATION_TONE);v->value=mp_notification_sound_id(s->notification_tone);
   }
-  v=row(r,&n,"Preview audio","","Play the sound of Home preview videos, fading in and out. R2 toggles it while a preview is showing.",s->ready?MP_SV_SWITCH:MP_SV_READ,MP_SV_PREVIEW_AUDIO);v->value=s->preview_audio;
   row(r,&n,"Background music","","Launcher music playback is not available yet.",MP_UI_SETTING_DISABLED_SWITCH,MP_SV_NONE);
   row(r,&n,"Advanced","",NULL,MP_SV_ADVANCED,MP_SV_NONE);return n;
  }

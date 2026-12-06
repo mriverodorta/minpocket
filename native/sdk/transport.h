@@ -29,6 +29,8 @@ void mp_transport_close(struct mp_transport *app);
 int mp_transport_poll(struct mp_transport *app,struct mp_packet *event,int timeout_ms);
 uint32_t *mp_transport_begin_frame(struct mp_transport *app);
 int mp_transport_present(struct mp_transport *app);
+/* SDK 1.14.0: flags are MP_FRAME_PORTRAIT and/or MP_FRAME_DAMAGE with count (<= MP_FRAME_MAX_RECTS) rectangles. */
+int mp_transport_present_frame(struct mp_transport *app,unsigned flags,const struct mp_frame_rect *rects,int count);
 int mp_transport_tray(struct mp_transport *app,int icon,int percent,const char *label);
 int mp_transport_progress(struct mp_transport *app,int percent,const char *label);
 int mp_transport_return_home(struct mp_transport *app);

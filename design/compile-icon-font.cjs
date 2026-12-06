@@ -12,7 +12,7 @@ if (!Number.isInteger(size) || size < 16 || size > 54) throw new Error('Use an i
 
 const launcherIcons = [
   'search', 'home', 'book-open', 'star', 'bookmark', 'compass',
-  'volume-2', 'volume-x', 'wifi', 'gamepad', 'folder', 'globe', 'clock',
+  'volume-2', 'play', 'stop', 'wifi', 'gamepad', 'folder', 'globe', 'clock',
   'grid-3x3', 'sliders', 'album', 'deno', 'tools', 'sliders-vertical', 'monitor', 'power',
   'mp1-button-a-outline', 'mp1-button-b-outline',
   'mp1-button-x-outline', 'mp1-button-left-outline', 'mp1-button-right-outline',

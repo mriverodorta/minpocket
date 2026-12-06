@@ -52,6 +52,15 @@ int mp_client_focused(const mp_client *);
  * Storage belongs to the context and expires at close. No concurrent access. */
 uint32_t *mp_client_begin_frame(mp_client *);
 int mp_client_present(mp_client *);
+/* SDK 1.14.0 (MINPOCKET_1_12): present with the area that changed since this app's previous present, so the system
+ * copies only that part to the screen. rects are in 960x720 frame coordinates; count 0 means the whole frame; more
+ * than MP_PRESENT_MAX_RECTS are merged into their bounding box. MP_PRESENT_PORTRAIT: the buffer holds the frame
+ * rotated 270 degrees (720 wide, 960 rows; pixel (x, y) at [(959 - x) * 720 + y]), as minpocketui writes it with
+ * MP_UI_ORIENT_270; the system then copies rows instead of rotating. Not with SDK modals: a portrait present while
+ * one is shown fails with EINVAL. Returns 0, or -1 like mp_client_present(). */
+typedef struct mp_present_rect { int16_t x, y, width, height; } mp_present_rect;
+enum { MP_PRESENT_MAX_RECTS = 8, MP_PRESENT_PORTRAIT = 1 };
+int mp_client_present_damage(mp_client *, const mp_present_rect *rects, int count, unsigned flags);
 int mp_client_clear(mp_client *,uint32_t color);
 int mp_client_rect(mp_client *,int x,int y,int width,int height,uint32_t color);
 /* Monogram text, UTF-8. Height is capital ink height, from 1 to 112 pixels. */

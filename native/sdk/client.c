@@ -18,7 +18,7 @@ struct mp_client {
  struct mp_transport app;
  const struct mp_modal_ops *modal;
  void *modal_context;
- int modal_active,modal_dirty;
+ int modal_active,modal_dirty,modal_presented;
  unsigned char captured[KEY_CNT];
  uint64_t style_seen,theme_seen;int headless;
 };
@@ -96,7 +96,38 @@ int mp_client_present(mp_client *c)
 {
  uint32_t *pixels=c?mp_transport_begin_frame(&c->app):NULL;if(!pixels)return -1;
  modal_sync(c);if(c->modal_active)c->modal->draw(c->modal_context,pixels);
+ c->modal_presented=c->modal_active;
  return mp_transport_present(&c->app);
+}
+int mp_client_present_damage(mp_client *c,const mp_present_rect *rects,int count,unsigned flags)
+{
+ if(!c||count<0||(count&&!rects)||(flags&~(unsigned)MP_PRESENT_PORTRAIT)){errno=EINVAL;return -1;}
+ uint32_t *pixels=mp_transport_begin_frame(&c->app);if(!pixels)return -1;
+ modal_sync(c);
+ if(c->modal_active&&(flags&MP_PRESENT_PORTRAIT)){errno=EINVAL;return -1;}
+ /* A modal draws over the frame, and closing one uncovers it: both mean the whole frame. */
+ int whole=!count||c->modal_active||c->modal_presented;
+ if(c->modal_active)c->modal->draw(c->modal_context,pixels);
+ c->modal_presented=c->modal_active;
+ struct mp_frame_rect out[MP_FRAME_MAX_RECTS];int n=0;
+ if(!whole){
+  if(count>MP_FRAME_MAX_RECTS){
+   int x0=MP_WIDTH,y0=MP_HEIGHT,x1=0,y1=0;
+   for(int i=0;i<count;i++){
+    const mp_present_rect *r=&rects[i];
+    if(r->width<=0||r->height<=0)continue;
+    x0=r->x<x0?r->x:x0;
+    y0=r->y<y0?r->y:y0;
+    x1=r->x+r->width>x1?r->x+r->width:x1;
+    y1=r->y+r->height>y1?r->y+r->height:y1;
+   }
+   if(x1>x0&&y1>y0)out[n++]=(struct mp_frame_rect){(int16_t)x0,(int16_t)y0,(int16_t)(x1-x0),(int16_t)(y1-y0)};
+  }else for(int i=0;i<count;i++)if(rects[i].width>0&&rects[i].height>0)
+   out[n++]=(struct mp_frame_rect){rects[i].x,rects[i].y,rects[i].width,rects[i].height};
+  if(!n)whole=1; /* nothing valid: send the whole frame rather than an empty present */
+ }
+ unsigned frame_flags=((flags&MP_PRESENT_PORTRAIT)?MP_FRAME_PORTRAIT:0u)|(whole?0u:MP_FRAME_DAMAGE);
+ return mp_transport_present_frame(&c->app,frame_flags,out,whole?0:n);
 }
 int mp_client_rect(mp_client *c,int x,int y,int w,int h,uint32_t color)
 {

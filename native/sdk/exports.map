@@ -139,3 +139,8 @@ MINPOCKET_1_11 {
   mp_media_decode_wait;
   mp_media_jpeg_size;
 } MINPOCKET_1_10;
+
+MINPOCKET_1_12 {
+ global:
+  mp_client_present_damage;
+} MINPOCKET_1_11;

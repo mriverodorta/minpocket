@@ -253,7 +253,7 @@ static void edit_dialog(struct mp_ui_workspace *v,const struct mp_paint *p,const
  }return;}
  char value[160];if(v->modal==MP_UI_WORKSPACE_PREVIEW_MODAL){uint64_t left=v->preview_until>v->now_ms?v->preview_until-v->now_ms:0;snprintf(value,sizeof value,"Reverting in %u seconds.",(unsigned)((left+999)/1000));}
  else if(v->modal==MP_UI_WORKSPACE_CONFIRM_MODAL)snprintf(value,sizeof value,"%s",v->info_body);
- else{int percentage=v->edit_max?(v->edit_value*100+v->edit_max/2)/v->edit_max:0;snprintf(value,sizeof value,"%d%%",percentage);}
+ else{int range=v->edit_max-v->edit_min,percentage=range>0?((v->edit_value-v->edit_min)*100+range/2)/range:100;snprintf(value,sizeof value,"%d%%",percentage);}
  if(v->modal==MP_UI_WORKSPACE_CONFIRM_MODAL){
   struct mp_text_layout body;mp_text_wrap(value,(unsigned)w-48,21,3,MP_TEXT_ELLIPSIS,&body);
   for(unsigned i=0;i<body.count;i++)mp_font_draw_px(&p->surface,x+24,y+90-body.ink_top+(int)(i*body.line_height),21,body.lines[i],t->muted);
@@ -377,7 +377,7 @@ int mp_ui_setting_paint(const mp_ui_canvas *canvas,mp_ui_bounds bounds,const str
    mp_paint_fill(&clip,(struct mp_ui_rect){knob_box.x,knob_box.y,knob_box.width,knob_box.height},disabled?disabled_ink:r->value?cyan:muted);}
   else if(kind==MP_UI_SETTING_SLIDER){mp_ui_layout_item slider[]={{16,0,0},{144,0,6},{0,1,0},{mp_font_width_px(r->text,21),0,0}};mp_ui_bounds slider_boxes[4];
    if(arranged(row_boxes[2],MP_UI_LAYOUT_ROW,0,MP_UI_LAYOUT_START,slider,4,slider_boxes))return -1;
-   int sx=slider_boxes[1].x,length=r->maximum?r->value*144/r->maximum:0;mp_paint_fill(&clip,(struct mp_ui_rect){sx,cy-3,144,6},t->track);if(length>0)mp_paint_fill(&clip,(struct mp_ui_rect){sx,cy-3,(unsigned)length,6},disabled?disabled_ink:active?dark:cyan);mp_paint_fill(&clip,(struct mp_ui_rect){sx+length-3,cy-8,6,16},disabled?disabled_ink:active?dark:cyan);centered(&clip,r->text,slider_boxes[3].x,cy,21,color);}
+   int sx=slider_boxes[1].x,range=r->maximum-r->minimum,length=range>0?(r->value-r->minimum)*144/range:144; /* fill from the minimum (T129) */mp_paint_fill(&clip,(struct mp_ui_rect){sx,cy-3,144,6},t->track);if(length>0)mp_paint_fill(&clip,(struct mp_ui_rect){sx,cy-3,(unsigned)length,6},disabled?disabled_ink:active?dark:cyan);mp_paint_fill(&clip,(struct mp_ui_rect){sx+length-3,cy-8,6,16},disabled?disabled_ink:active?dark:cyan);centered(&clip,r->text,slider_boxes[3].x,cy,21,color);}
   else if(value_glyph)icon_center(&clip,value_glyph,x+w-PAD-32,cy,value_color);
   else{int arrow=r->kind==MP_UI_SETTING_OPEN||r->kind==MP_UI_SETTING_ADVANCED||r->kind==MP_UI_SETTING_CONFIRM;fit(r->text,21,(unsigned)(reserve-16),label,sizeof label);centered(&clip,label,x+w-PAD-(arrow?30:0)-(int)mp_font_width_px(label,21),cy,21,value_color);if(arrow)centered(&clip,">",x+w-PAD-(int)mp_font_width_px(">",21),cy,21,value_color);}
  return 0;

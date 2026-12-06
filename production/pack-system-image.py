@@ -34,10 +34,10 @@ APPLETS = ('sh env test [ printf echo pwd true false cat head tail wc cut tr sor
 # Runtimes the OS provides from /usr (registry root "/usr"; native/apps/platform/appctl.c os_runtimes()).
 # The release is the API level compared with app `runtime_minimums`; ABI changes take a new soname major.
 OS_RUNTIMES = {
-    'minpocket-sdk': ('1.13.0-r1', {}, {}, ['lib/libminpocket.so.1']),  # 1.13.0: still-image decode (T107)
-    'minpocket-ui': ('1.28.0-r3', {'minpocket-sdk': 1}, {}, ['lib/libminpocket-ui.so.1']),  # 1.28.0: gallery (T107); r2 viewer strips alpha 232; r3 fit_rows scrolling list (T097)
+    'minpocket-sdk': ('1.14.0-r1', {}, {}, ['lib/libminpocket.so.1']),  # 1.14.0: damage-aware presents (T124)
+    'minpocket-ui': ('1.28.0-r4', {'minpocket-sdk': 1}, {}, ['lib/libminpocket-ui.so.1']),  # 1.28.0: gallery (T107); r2 viewer strips alpha 232; r3 fit_rows scrolling list (T097); r4 sliders fill from their minimum (T129)
     'minpocket-style': ('1.0.0-r1', {}, {}, []),
-    'minpocket-themes': ('1.3.3-r2', {}, {}, []),  # r2: Settings list uses fit_rows above the footer (T097); needs UI 1.28.0-r3
+    'minpocket-themes': ('1.3.4-r1', {}, {}, []),  # 1.3.4: Home R2 preview legend binds home.video.hint.opacity + home.video.action (T127); needs UI 1.28.0-r3
     'shell': ('busybox-1.37.0-r1', {}, {a: 'bin/' + a for a in APPLETS}, []),
     'zlib': ('1.3.2-r1', {}, {}, ['lib/libz.so.1']),
 }

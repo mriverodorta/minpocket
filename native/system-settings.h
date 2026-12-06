@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef MP_SYSTEM_SETTINGS_H
 #define MP_SYSTEM_SETTINGS_H
-/* PREVIEW_DELAY: seconds a Home game stays selected before its preview video fades in (0 = previews off).
- * PREVIEW_AUDIO: preview sound on (1) or muted (0); toggled with R2 on Home. */
+/* PREVIEW_DELAY: seconds a Home game stays selected before its R2 play legend fades in (0 = previews off).
+ * PREVIEW_AUDIO: retired (T127; preview sound is always on). Still parsed and saved so settings files stay
+ * compatible; nothing reads it. */
 enum mp_setting_key {
  MP_SETTING_VOLUME, MP_SETTING_BRIGHTNESS, MP_SETTING_REFRESH, MP_SETTING_AUDIO_POLICY,
  MP_SETTING_NATIVE_COUNT, MP_SETTING_WIFI=MP_SETTING_NATIVE_COUNT, MP_SETTING_SSH,

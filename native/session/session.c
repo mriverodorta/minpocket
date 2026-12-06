@@ -82,6 +82,10 @@ struct app {
   * job_fd is the session's end of the job channel. Both are valid while worker_pid is set. close_ms: when X asked
   * the app to close (no automatic kill; SELECT+X force-closes after MP_SESSION_CLOSE_GRACE_MS). */
  pid_t worker_pid;int worker_fd,job_fd,job_active,job_percent,job_icon,job_stop_sent,close_late;char job_label[64];uint64_t close_ms,job_reap_at;
+ /* SDK 1.14.0 damage-aware presents: portrait = the current frame is stored rotated 270 degrees (the scanout's
+  * layout); damage[frames % N] = what frame number `frames` changed (full when unknown). */
+ int portrait;
+ struct app_damage { unsigned frame;int full,count;struct mp_frame_rect rects[MP_FRAME_MAX_RECTS]; } damage[4];
 };
 enum { MP_SESSION_CLOSE_GRACE_MS=30000, MP_APP_UID=2000 /* apps/platform APP_UID */ };
 struct mp_module_job {
@@ -91,7 +95,7 @@ struct mp_module_job {
 struct mp_session {
  struct mp_ui_scene *apps_scene;
  struct app apps[MP_SESSION_MAX];unsigned count,foreground,selected;
- int server,switcher,dirty,cgroups,audio_fd,watchdog_fd,audio_policy;
+ int server,switcher,dirty,frame_dirty,cgroups,audio_fd,watchdog_fd,audio_policy;
  int admin[4],render_healthy;uint64_t admin_deadline[4],audio_seen_ms;
  pid_t audio_pid,watchdog_pid,platform_pid;unsigned recoveries,input_drops,protocol_errors;int platform_attempted;
  struct mp_image_recovery_job image_recovery;
@@ -972,6 +976,24 @@ static void stage_emulator_frame(struct mp_session *m, unsigned slot)
  mp_session_painted(m);
 }
 #endif
+/* SDK 1.14.0: keep what this frame changed. Emulator apps keep whole landscape frames (their staged transpose). */
+static void record_damage(struct app *a,const struct mp_packet *p)
+{
+ struct app_damage *d=&a->damage[a->frames%(sizeof a->damage/sizeof *a->damage)];
+ int portrait=!a->descriptor.emulator&&(p->b&MP_FRAME_PORTRAIT);
+ *d=(struct app_damage){.frame=a->frames,.full=1};
+ if(!a->descriptor.emulator&&(p->b&MP_FRAME_DAMAGE)&&portrait==a->portrait&&p->c>0&&p->c<=MP_FRAME_MAX_RECTS){
+  d->full=0;
+  for(int i=0;i<p->c;i++){
+   struct mp_frame_rect r;memcpy(&r,p->text+(size_t)i*sizeof r,sizeof r);
+   int x0=r.x<0?0:r.x,y0=r.y<0?0:r.y,x1=r.x+r.width,y1=r.y+r.height;
+   x1=x1>MP_APP_WIDTH?MP_APP_WIDTH:x1;
+   y1=y1>MP_APP_HEIGHT?MP_APP_HEIGHT:y1;
+   if(x1>x0&&y1>y0)d->rects[d->count++]=(struct mp_frame_rect){(int16_t)x0,(int16_t)y0,(int16_t)(x1-x0),(int16_t)(y1-y0)};
+  }
+ }
+ a->portrait=portrait;
+}
 int mp_session_tick(struct mp_session *m,uint64_t now)
 {
  if(m&&mp_keyboard_active(m->root_keyboard)&&mp_keyboard_tick(m->root_keyboard,now))m->dirty=1;
@@ -1047,7 +1069,8 @@ int mp_session_tick(struct mp_session *m,uint64_t now)
    else if(p.type==MP_APP_FRAME){
     if(!a->display||!a->surface||p.a<0||p.a>1||a->frame_pending){++m->protocol_errors;terminate(m,i,1);break;}
     if(i==m->foreground){
-     a->frame=p.a;++a->frames;a->frame_pending=1;a->serial=p.serial;m->dirty=1;
+     a->frame=p.a;++a->frames;a->frame_pending=1;a->serial=p.serial;m->frame_dirty=1;
+     record_damage(a,&p);
 #ifdef __aarch64__
      stage_emulator_frame(m,i);
 #endif
@@ -1093,7 +1116,8 @@ int mp_session_tick(struct mp_session *m,uint64_t now)
   if(m->apps[slot].pid)terminate(m,slot,1);
   m->boot_done=1;m->boot_slot=0;mp_session_notify(m,MP_NOTIFICATION_ERROR,"The saved game could not resume. Returned to Home.");
  }}
- int changed=m->dirty;m->dirty=0;return changed;
+ /* 2: only the foreground app presented a frame (mp_session_paint_since() may copy just its damage). */
+ int changed=m->dirty?1:m->frame_dirty?2:0;m->dirty=0;m->frame_dirty=0;return changed;
 }
 /* Switcher entries: Home, open apps (also while closing, for SELECT+X), and closed apps whose worker still runs
  * a background job (A reopens them). */
@@ -1195,8 +1219,9 @@ int mp_session_input_with_feedback(struct mp_session *m,const struct input_event
    else if(action==MP_UI_TASK_CLOSE){journal(m,m->apps[m->selected].descriptor.id,"close requested");request_close(m,m->selected,mp_session_now_ms());}
    else if(action==MP_UI_TASK_FORCE){journal(m,m->apps[m->selected].descriptor.id,"force close");terminate(m,m->selected,1);}
    else if(action==MP_UI_TASK_STOP)worker_stop_job(m,m->selected);
-   else if(action==MP_UI_TASK_SWITCH&&!m->apps[m->selected].pid){
-    /* A closed app with a running job: reopen it on the same worker. */
+   else if(action==MP_UI_TASK_SWITCH&&m->selected&&!m->apps[m->selected].pid){
+    /* A closed app with a running job: reopen it on the same worker. Slot 0 is MinPocket itself (no pid of its
+     * own), which is always focused, never reopened. */
     unsigned slot=m->selected;char id[64];snprintf(id,sizeof id,"%s",m->apps[slot].descriptor.id);slot=ensure_app(m,id);
     if(slot<m->count&&!start_app(m,slot,1)){m->switcher=0;m->switcher_return=0;}
    }
@@ -1346,6 +1371,20 @@ unsigned mp_session_notifications_wait(const struct mp_session *m,uint64_t now)
 {return m&&m->notifications.count?mp_notifications_wait(&m->notifications,now):UINT_MAX;}
 void mp_session_paint_notifications(const struct mp_session *m,const struct mp_font_surface *surface,struct mp_ui_rect tray)
 {if(m&&m->notifications.count)mp_notifications_draw(&m->notifications,surface,tray);}
+/* Copies rectangle r (960x720 frame coordinates) of an app frame to the surface. A portrait frame is stored in the
+ * MP1 scanout's layout, so on that surface each frame column is one contiguous row copy. */
+static void copy_app_rect(const struct mp_font_surface *surface,const uint32_t *pixels,int portrait,struct mp_frame_rect r)
+{
+ if(portrait&&surface->y_stride==1&&surface->x_stride<0){
+  for(int x=r.x;x<r.x+r.width;x++)
+   memcpy(surface->pixels+(ptrdiff_t)x*surface->x_stride+r.y,pixels+(size_t)(MP_APP_WIDTH-1-x)*MP_APP_HEIGHT+(size_t)r.y,
+          (size_t)r.height*sizeof(uint32_t));
+  return;
+ }
+ for(int y=r.y;y<r.y+r.height;y++)for(int x=r.x;x<r.x+r.width;x++)
+  surface->pixels[(ptrdiff_t)y*surface->y_stride+(ptrdiff_t)x*surface->x_stride]=
+   portrait?pixels[(size_t)(MP_APP_WIDTH-1-x)*MP_APP_HEIGHT+(size_t)y]:pixels[(size_t)y*MP_APP_WIDTH+(size_t)x];
+}
 void mp_session_paint(struct mp_session *m,const struct mp_font_surface *surface)
 {
  if(!m||!m->foreground)return;
@@ -1369,9 +1408,49 @@ void mp_session_paint(struct mp_session *m,const struct mp_font_surface *surface
   return;
  }
 #endif
+ if(pixels&&a->ready&&a->portrait){
+  copy_app_rect(surface,pixels,1,(struct mp_frame_rect){0,0,MP_APP_WIDTH,MP_APP_HEIGHT});
+  return;
+ }
  for(unsigned y=0;y<surface->height;y++)for(unsigned x=0;x<surface->width;x++)
   surface->pixels[(ptrdiff_t)y*surface->y_stride+(ptrdiff_t)x*surface->x_stride]=pixels&&a->ready?pixels[y*MP_APP_WIDTH+x]:mp_theme_active()->colors.surface;
  if(!a->ready)mp_font_draw_px(surface,60,100,28,"Starting application",mp_theme_active()->colors.accent);
+}
+unsigned mp_session_frame_mark(const struct mp_session *m,unsigned *slot)
+{
+ unsigned fg=m?m->foreground:0;
+ if(slot)*slot=fg;
+ return fg?m->apps[fg].frames:0;
+}
+int mp_session_paint_since(struct mp_session *m,const struct mp_font_surface *surface,unsigned slot,unsigned frames,
+                           struct mp_ui_rect *bounds)
+{
+ if(bounds)*bounds=(struct mp_ui_rect){0};
+ if(!m||!m->foreground||slot!=m->foreground||!surface||surface->width!=MP_APP_WIDTH||surface->height!=MP_APP_HEIGHT)
+  return 0;
+ struct app *a=&m->apps[slot];
+ enum{HISTORY=sizeof a->damage/sizeof *a->damage};
+ if(!a->ready||!a->surface||a->descriptor.emulator||a->frames<frames||a->frames-frames>HISTORY)return 0;
+ for(unsigned f=frames+1;f<=a->frames;f++){
+  const struct app_damage *d=&a->damage[f%HISTORY];
+  if(d->frame!=f||d->full)return 0;
+ }
+ /* Every frame since then is known: copy the union of their rectangles from the newest frame. */
+ const uint32_t *pixels=a->surface->pixels[a->frame];
+ int x0=MP_APP_WIDTH,y0=MP_APP_HEIGHT,x1=0,y1=0;
+ for(unsigned f=frames+1;f<=a->frames;f++){
+  const struct app_damage *d=&a->damage[f%HISTORY];
+  for(int i=0;i<d->count;i++){
+   copy_app_rect(surface,pixels,a->portrait,d->rects[i]);
+   const struct mp_frame_rect *r=&d->rects[i];
+   x0=r->x<x0?r->x:x0;
+   y0=r->y<y0?r->y:y0;
+   x1=r->x+r->width>x1?r->x+r->width:x1;
+   y1=r->y+r->height>y1?r->y+r->height:y1;
+  }
+ }
+ if(bounds&&x1>x0)*bounds=(struct mp_ui_rect){x0,y0,(unsigned)(x1-x0),(unsigned)(y1-y0)};
+ return 1;
 }
 static void short_text(char *out,size_t size,const char *text,unsigned height,unsigned width)
 {snprintf(out,size,"%s",text);if(mp_font_width_px(out,height)<=width)return;size_t cut=strlen(out);do{if(cut)cut--;while(cut&&((unsigned char)out[cut]&0xc0)==0x80)cut--;if(cut+4>size)continue;memcpy(out+cut,"...",4);if(mp_font_width_px(out,height)<=width)return;}while(cut);out[0]=0;}

@@ -28,7 +28,7 @@ int main(void)
  assert(n==11&&find(rows,n,MP_SV_CLOCK_MODE)<0&&find(rows,n,MP_SV_OPEN_CLOCK)<0);assert(find(rows,n,MP_SV_MOTION)>=0&&rows[n-1].kind==MP_UI_SETTING_CONFIRM);
  {int pd=find(rows,n,MP_SV_PREVIEW_DELAY);assert(pd>=0&&rows[pd].kind==MP_SV_CHOICE&&rows[pd].choice_count==6&&!strcmp(rows[pd].text,"Off"));
   s.preview_delay=5;n=mp_sv_appearance_rows(0,&s,rows);pd=find(rows,n,MP_SV_PREVIEW_DELAY);assert(!strcmp(rows[pd].text,"After 5 seconds")&&rows[pd].value==5);
-  n=mp_sv_sound_rows(0,&s,rows);int pa=find(rows,n,MP_SV_PREVIEW_AUDIO);assert(pa>=0&&rows[pa].kind==MP_SV_SWITCH&&rows[pa].value==0);}
+  n=mp_sv_sound_rows(0,&s,rows);for(unsigned i=0;i<n;i++)assert(strcmp(rows[i].label,"Preview audio")); /* T127: sound always on */}
  s.animations=0;n=mp_sv_appearance_rows(0,&s,rows);assert(n==10&&find(rows,n,MP_SV_MOTION)<0);int art=find(rows,n,MP_SV_ART_TRANSITIONS);assert(art>=0&&rows[art].kind==MP_SV_READ);
  n=mp_sv_appearance_rows(1,&s,rows);assert(n==4&&rows[3].kind==MP_SV_READ&&!strcmp(rows[3].text,"Always visible"));n=mp_sv_clock_rows(&s,rows);assert(n==3&&rows[0].choice_count==3&&rows[0].choices[0].value==0&&rows[0].choices[2].value==2);
  struct mp_clock_indicator clock;mp_clock_indicator_init(&clock);struct mp_ui_clock timing;struct mp_indicator_frame frame;struct mp_indicator_metrics metrics;

@@ -34,11 +34,13 @@ struct mp_home_library {
  int (*image_source)(void *,const struct mp_game_art *,int *,uint64_t *);
 };
 /* Preview video shown over the selected game's background (owner: the launcher's Home video controller).
- * opacity 0 hides the video node and its R2 audio legend; audio selects the legend's speaker icon. carousel is the
- * games carousel opacity while the video plays (255 = opaque; ignored without pixels). */
+ * opacity 0 hides the video node. hint is the R2 legend's opacity (it shows before a video plays); playing selects its
+ * play or stop icon; audio is 1 while a video plays (its sound is always on). carousel is the games carousel opacity
+ * while the video plays (255 = opaque; ignored without pixels). */
 struct mp_home_video {
  const uint32_t *pixels;unsigned width,height,sequence,opacity;int fd,audio;uint64_t offset;char detail[32];unsigned carousel;
  mp_ui_scene_dmabuf dmabuf; /* T113: the frame as a decoder dmabuf (fd -1: none; then pixels hold it) */
+ unsigned hint;int playing; /* T127: R2 legend opacity (0-255) and whether a video plays (legend shows stop) */
 };
 /* A frame is shown either as pixels or, with the GPU compositor, straight from the decoder's dmabuf. */
 static inline int mp_home_video_present(const struct mp_home_video *v){return v->pixels||v->dmabuf.fd>=0;}

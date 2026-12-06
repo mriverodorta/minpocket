@@ -77,7 +77,13 @@ int main(int argc,char **argv)
  key(&v,MP_SV_DOWN,2940);key(&v,MP_SV_ACCEPT,2941);assert(v.modal==MP_SV_CONFIRM_MODAL&&v.choice==0);screenshot(&v,out,"reset-confirmation");struct mp_text_layout reset_body;mp_text_wrap("50% brightness, 60 Hz, screen off Never, dim enabled.",532,21,3,MP_TEXT_CLIP,&reset_body);assert(!reset_body.truncated&&reset_body.count<=3);assert(key(&v,MP_SV_ACCEPT,2942).action==MP_SV_NONE);
  key(&v,MP_SV_ACCEPT,2950);key(&v,MP_SV_RIGHT,2951);assert(key(&v,MP_SV_ACCEPT,2952).action==MP_SV_RESET_DISPLAY);
  key(&v,MP_SV_DOWN,2960);assert(key(&v,MP_SV_ACCEPT,2961).action==MP_SV_NONE&&!v.advanced);
- struct mp_sv_row display_rows[MP_SV_ROWS];assert(mp_sv_rows(MP_SV_DISPLAY,0,&snapshot,display_rows)==6);assert(mp_sv_rows(MP_SV_DISPLAY,1,&snapshot,display_rows)==0);
+ struct mp_sv_row display_rows[MP_SV_ROWS];assert(mp_sv_rows(MP_SV_DISPLAY,0,&snapshot,display_rows)==6);
+ { /* T129: the lowest step is the dimmest visible level and reads 0%; the top reads 100%. */
+  struct mp_sv_snapshot b=snapshot;b.max_brightness=17;struct mp_sv_row rows[MP_SV_ROWS];
+  b.brightness=1;mp_sv_rows(MP_SV_DISPLAY,0,&b,rows);assert(rows[0].minimum==1&&!strcmp(rows[0].text,"0%"));
+  b.brightness=9;mp_sv_rows(MP_SV_DISPLAY,0,&b,rows);assert(!strcmp(rows[0].text,"50%"));
+  b.brightness=17;mp_sv_rows(MP_SV_DISPLAY,0,&b,rows);assert(!strcmp(rows[0].text,"100%"));
+ }assert(mp_sv_rows(MP_SV_DISPLAY,1,&snapshot,display_rows)==0);
  /* Power exposes its safety information on the main page without an Advanced row. */
  struct mp_sv_row power_rows[MP_SV_ROWS];assert(mp_sv_rows(MP_SV_POWER,0,&snapshot,power_rows)==5);assert(!mp_sv_rows(MP_SV_POWER,1,&snapshot,power_rows));
  assert(!strcmp(power_rows[3].label,"Critical indication")&&power_rows[3].kind==MP_SV_CHOICE);
@@ -157,10 +163,10 @@ int main(int argc,char **argv)
  /* Working Sound controls and explicit unavailable playback options. */
  snapshot.nav_tone=MP_NAV_SOUND_DEFAULT;snapshot.nav_volume=100;snapshot.nav_sound=0;
  struct mp_settings_view snd;mp_sv_init(&snd);snd.category=MP_SV_SOUND;key(&snd,MP_SV_ACCEPT,4600);mp_sv_tick(&snd,4900,1);
- assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==7);
- for(unsigned i=0;i<7;i++)assert(controls[i].action!=MP_SV_NAV_TONE&&controls[i].action!=MP_SV_NAV_VOLUME);
+ assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==6); /* T127 removed Preview audio */
+ for(unsigned i=0;i<6;i++)assert(controls[i].action!=MP_SV_NAV_TONE&&controls[i].action!=MP_SV_NAV_VOLUME);
  screenshot(&snd,out,"sound-navigation-off");snd.selected[MP_SV_SOUND][0]=2;event=key(&snd,MP_SV_ACCEPT,4901);assert(event.action==MP_SV_NAV_SOUND&&event.value==1);
- snapshot.nav_sound=1;assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==9);assert(controls[3].action==MP_SV_NAV_VOLUME&&controls[3].kind==MP_SV_SLIDER&&controls[3].value==100&&controls[3].step==5);assert(controls[4].action==MP_SV_NAV_TONE);assert(controls[6].kind==MP_UI_SETTING_DISABLED_SWITCH&&controls[7].kind==MP_UI_SETTING_DISABLED_SWITCH);assert(snd.selected[MP_SV_SOUND][0]==2);
+ snapshot.nav_sound=1;assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==8);assert(controls[3].action==MP_SV_NAV_VOLUME&&controls[3].kind==MP_SV_SLIDER&&controls[3].value==100&&controls[3].step==5);assert(controls[4].action==MP_SV_NAV_TONE);assert(controls[6].kind==MP_UI_SETTING_DISABLED_SWITCH&&controls[7].kind==MP_SV_ADVANCED);assert(snd.selected[MP_SV_SOUND][0]==2);
  snd.selected[MP_SV_SOUND][0]=3;event=key(&snd,MP_SV_LEFT,4902);assert(event.action==MP_SV_NAV_VOLUME&&event.value==95);
  key(&snd,MP_SV_ACCEPT,4903);key(&snd,MP_SV_LEFT,4904);assert(key(&snd,MP_SV_BACK,4905).action==MP_SV_NONE&&snapshot.nav_volume==100);
  key(&snd,MP_SV_ACCEPT,4906);key(&snd,MP_SV_LEFT,4907);key(&snd,MP_SV_DOWN,4908);event=key(&snd,MP_SV_ACCEPT,4909);assert(event.action==MP_SV_NAV_VOLUME&&event.value==95);
@@ -169,10 +175,10 @@ int main(int argc,char **argv)
  for(int id=0;id<MP_NAV_SOUND_COUNT;id++){snapshot.nav_tone=id;key(&snd,MP_SV_ACCEPT,4933+id*3);event=key(&snd,MP_SV_ACCEPT,4934+id*3);assert(event.action==MP_SV_NAV_TONE&&event.value==id);}
  snapshot.nav_tone=MP_NAV_SOUND_DEFAULT;
  snd.selected[MP_SV_SOUND][0]=6;assert(key(&snd,MP_SV_ACCEPT,4940).action==MP_SV_NONE&&!snd.modal);screenshot(&snd,out,"sound-main");
- snd.selected[MP_SV_SOUND][0]=2;event=key(&snd,MP_SV_ACCEPT,4941);assert(event.action==MP_SV_NAV_SOUND&&!event.value);snapshot.nav_sound=0;assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==7&&snapshot.nav_volume==100&&snapshot.nav_tone==MP_NAV_SOUND_DEFAULT&&snd.selected[MP_SV_SOUND][0]==2);snapshot.nav_sound=1;
+ snd.selected[MP_SV_SOUND][0]=2;event=key(&snd,MP_SV_ACCEPT,4941);assert(event.action==MP_SV_NAV_SOUND&&!event.value);snapshot.nav_sound=0;assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==6&&snapshot.nav_volume==100&&snapshot.nav_tone==MP_NAV_SOUND_DEFAULT&&snd.selected[MP_SV_SOUND][0]==2);snapshot.nav_sound=1;
  snapshot.notification_tone=MP_NOTIFICATION_SOUND_DEFAULT;snapshot.notification_volume=100;
  snd.selected[MP_SV_SOUND][0]=5;event=key(&snd,MP_SV_ACCEPT,4942);assert(event.action==MP_SV_NOTIFICATION_SOUND&&event.value==1);snapshot.notification_sound=1;
- assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==11&&controls[6].action==MP_SV_NOTIFICATION_VOLUME&&controls[7].action==MP_SV_NOTIFICATION_TONE);
+ assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==10&&controls[6].action==MP_SV_NOTIFICATION_VOLUME&&controls[7].action==MP_SV_NOTIFICATION_TONE);
  snd.selected[MP_SV_SOUND][0]=6;event=key(&snd,MP_SV_LEFT,4943);assert(event.action==MP_SV_NOTIFICATION_VOLUME&&event.value==95);key(&snd,MP_SV_ACCEPT,4944);key(&snd,MP_SV_LEFT,4945);assert(key(&snd,MP_SV_BACK,4946).action==MP_SV_NONE&&snapshot.notification_volume==100);
  snd.selected[MP_SV_SOUND][0]=7;key(&snd,MP_SV_ACCEPT,4947);assert(snd.choice==9&&snd.modal_choice_count==10);screenshot(&snd,out,"notification-choice");assert(key(&snd,MP_SV_BACK,4948).action==MP_SV_NONE);
  for(int id=0;id<10;id++){snapshot.notification_tone=id;key(&snd,MP_SV_ACCEPT,5100+id*3);event=key(&snd,MP_SV_ACCEPT,5101+id*3);assert(event.action==MP_SV_NOTIFICATION_TONE&&event.value==id);}
@@ -187,9 +193,9 @@ int main(int argc,char **argv)
  }
  snapshot.notification_tone=MP_NOTIFICATION_SOUND_DEFAULT;screenshot(&snd,out,"notification-controls");
  snd.selected[MP_SV_SOUND][0]=5;event=key(&snd,MP_SV_ACCEPT,5200);assert(event.action==MP_SV_NOTIFICATION_SOUND&&!event.value);snapshot.notification_sound=0;
- assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==9&&snd.selected[MP_SV_SOUND][0]==5&&snapshot.notification_tone==9&&snapshot.notification_volume==100);
- snapshot.nav_sound=0;snapshot.notification_sound=1;assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==9&&controls[4].action==MP_SV_NOTIFICATION_VOLUME&&controls[5].action==MP_SV_NOTIFICATION_TONE);snapshot.nav_sound=1;
- snd.selected[MP_SV_SOUND][0]=10;key(&snd,MP_SV_ACCEPT,5300);assert(snd.advanced);assert(mp_sv_rows(MP_SV_SOUND,1,&snapshot,controls)==5&&controls[0].kind==MP_UI_SETTING_DISABLED_SLIDER);
+ assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==8&&snd.selected[MP_SV_SOUND][0]==5&&snapshot.notification_tone==9&&snapshot.notification_volume==100);
+ snapshot.nav_sound=0;snapshot.notification_sound=1;assert(mp_sv_rows(MP_SV_SOUND,0,&snapshot,controls)==8&&controls[4].action==MP_SV_NOTIFICATION_VOLUME&&controls[5].action==MP_SV_NOTIFICATION_TONE);snapshot.nav_sound=1;
+ snd.selected[MP_SV_SOUND][0]=9;key(&snd,MP_SV_ACCEPT,5300);assert(snd.advanced);assert(mp_sv_rows(MP_SV_SOUND,1,&snapshot,controls)==5&&controls[0].kind==MP_UI_SETTING_DISABLED_SLIDER);
  screenshot(&snd,out,"sound-advanced");snd.selected[MP_SV_SOUND][1]=4;key(&snd,MP_SV_ACCEPT,4960);assert(key(&snd,MP_SV_ACCEPT,4970).action==MP_SV_NONE);
  key(&snd,MP_SV_ACCEPT,4980);key(&snd,MP_SV_RIGHT,4990);assert(key(&snd,MP_SV_ACCEPT,5000).action==MP_SV_RESET_AUDIO);
  snapshot.sound_page=1;snapshot.audio_ready=1;snapshot.audio=(struct mp_audio_state){.version=1,.volume=5,.speaker=1,.headphones=0,.codec_level=255};snd.selected[MP_SV_SOUND][1]=0;screenshot(&snd,out,"sound-diagnostics");assert(key(&snd,MP_SV_BACK,5010).action==MP_SV_AUDIO_DIAGNOSTICS_BACK);snapshot.sound_page=0;

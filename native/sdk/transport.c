@@ -94,10 +94,13 @@ int mp_transport_notify(struct mp_transport *app,int type,const char *message,co
 }
 uint32_t *mp_transport_begin_frame(struct mp_transport *app)
 {return app->surface&&app->foreground&&!app->frame_pending?app->surface->pixels[app->buffer]:NULL;}
-int mp_transport_present(struct mp_transport *app)
+int mp_transport_present(struct mp_transport *app){return mp_transport_present_frame(app,0,NULL,0);}
+int mp_transport_present_frame(struct mp_transport *app,unsigned flags,const struct mp_frame_rect *rects,int count)
 {
  if(!app->foreground||app->frame_pending)return -1;
- struct mp_packet p={.type=MP_APP_FRAME,.a=app->buffer,.serial=++app->serial};
+ if(count<0||count>MP_FRAME_MAX_RECTS||(count&&!rects)||(flags&~(unsigned)(MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE)))return -1;
+ struct mp_packet p={.type=MP_APP_FRAME,.a=app->buffer,.b=(int32_t)flags,.c=(flags&MP_FRAME_DAMAGE)?count:0,.serial=++app->serial};
+ if(flags&MP_FRAME_DAMAGE)memcpy(p.text,rects,(size_t)count*sizeof *rects);
  if(send_packet(app,&p,MP_PACKET_HEADER))return -1;
  app->frame_pending=1;app->buffer^=1;return 0;
 }

@@ -65,7 +65,9 @@ unsigned mp_sv_rows(unsigned category,int advanced,const struct mp_sv_snapshot *
  case MP_SV_DISPLAY:
   v=add(r,&n,"Brightness",s->ready?"":"Loading","Changes the screen backlight.",s->ready?MP_SV_SLIDER:MP_SV_READ,MP_SV_BRIGHTNESS);
   v->minimum=1;v->maximum=s->max_brightness>0?s->max_brightness:1;v->step=1;v->value=s->brightness;
-  if(s->ready)snprintf(v->text,sizeof v->text,"%d%%",(s->brightness*100+v->maximum/2)/v->maximum);
+  /* The lowest step is the dimmest visible level, so it reads 0%; step 0 (screen off) is never offered (T129). */
+  if(s->ready){int span=v->maximum-v->minimum,step=s->brightness<v->minimum?0:s->brightness-v->minimum;
+   snprintf(v->text,sizeof v->text,"%d%%",span>0?(step*100+span/2)/span:100);}
   v=add(r,&n,"Refresh rate",s->refresh==120?"120 Hz":"60 Hz","Keep a new refresh rate within eight seconds, or the previous mode returns.",s->ready?MP_SV_CHOICE:MP_SV_READ,MP_SV_REFRESH);v->value=s->refresh;
   const char *timeout=s->screen_off==30?"30 seconds":s->screen_off==60?"1 minute":s->screen_off==120?"2 minutes":s->screen_off==300?"5 minutes":s->screen_off==600?"10 minutes":s->screen_off==1200?"20 minutes":s->screen_off==1800?"30 minutes":"Never";
   v=add(r,&n,"Screen off",timeout,"Turns off the launcher screen after inactivity. Games and apps stay awake. A button wakes the screen without taking an action.",s->ready?MP_SV_CHOICE:MP_SV_READ,MP_SV_SCREEN_OFF);v->value=s->screen_off;

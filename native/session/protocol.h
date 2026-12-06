@@ -43,6 +43,12 @@ enum mp_app_state { MP_APP_CLOSED=0, MP_APP_BACKGROUND, MP_APP_FOREGROUND, MP_AP
 enum { MP_TRAY_HIDDEN=-1, MP_TRAY_INDETERMINATE=-2 };
 enum mp_tray_icon { MP_TRAY_TASK=0, MP_TRAY_DOWNLOAD, MP_TRAY_WARNING };
 enum mp_audio_policy { MP_AUDIO_EXCLUSIVE=0, MP_AUDIO_MIX, MP_AUDIO_MUTED };
+/* MP_APP_FRAME: a = buffer index. SDK 1.14.0 adds, in b, MP_FRAME_DAMAGE (c rectangles of struct mp_frame_rect in
+ * text, in 960x720 coordinates: what changed since the app's previous frame) and MP_FRAME_PORTRAIT (the buffer holds
+ * the frame rotated 270 degrees, 720 wide and 960 rows: pixel (x, y) at [(959 - x) * 720 + y], the scanout's own
+ * layout). Older clients send b = 0: a whole landscape frame. */
+enum { MP_FRAME_PORTRAIT=1, MP_FRAME_DAMAGE=2, MP_FRAME_MAX_RECTS=8 };
+struct mp_frame_rect { int16_t x,y,width,height; };
 struct mp_packet {
  uint32_t magic,version,type,serial;
  int32_t a,b,c;
@@ -50,6 +56,7 @@ struct mp_packet {
  int16_t audio[MP_AUDIO_SAMPLES];
 };
 #define MP_PACKET_HEADER offsetof(struct mp_packet,audio)
+_Static_assert(MP_FRAME_MAX_RECTS*sizeof(struct mp_frame_rect)<=sizeof(((struct mp_packet *)0)->text),"frame damage fits the packet text");
 struct mp_app_surface { uint32_t pixels[2][MP_APP_PIXELS]; };
 struct mp_app_descriptor {
  const char *id,*title,*executable;

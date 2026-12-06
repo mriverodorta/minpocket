@@ -616,7 +616,6 @@ static int settings_snapshot_update(const struct mp1_dev_network *network,const 
   (void)mp_settings_get(settings,MP_SETTING_ART_TRANSITIONS,&next.art_transitions);
   (void)mp_settings_get(settings,MP_SETTING_CLOCK_MODE,&next.clock_mode);
   (void)mp_settings_get(settings,MP_SETTING_PREVIEW_DELAY,&next.preview_delay);
-  (void)mp_settings_get(settings,MP_SETTING_PREVIEW_AUDIO,&next.preview_audio);
   (void)mp_settings_get(settings,MP_SETTING_BRIGHTNESS,&next.brightness);
   (void)mp_settings_get(settings,MP_SETTING_REFRESH,&next.refresh);
   (void)mp_settings_get(settings,MP_SETTING_AUDIO_POLICY,&next.audio_policy);
@@ -689,7 +688,6 @@ static void settings_change(struct mp_sv_event event)
  case MP_SV_ART_TRANSITIONS:key=MP_SETTING_ART_TRANSITIONS;break;
  case MP_SV_CLOCK_MODE:key=MP_SETTING_CLOCK_MODE;break;
  case MP_SV_PREVIEW_DELAY:key=MP_SETTING_PREVIEW_DELAY;break;
- case MP_SV_PREVIEW_AUDIO:key=MP_SETTING_PREVIEW_AUDIO;break;
  case MP_SV_RESET_CLOCK:key=MP_SETTING_CLOCK_MODE;event.value=2;break;
  case MP_SV_RESET_APPEARANCE:
   theme_preview=-1;mp_settings_set(settings,MP_SETTING_THEME,0);
@@ -711,7 +709,7 @@ static void settings_change(struct mp_sv_event event)
  case MP_SV_AUDIO_DIAGNOSTICS:settings_sound_parent_row=settings_view.selected[MP_SV_SOUND][1];settings_sound_page=settings_snapshot.sound_page=1;settings_view.selected[MP_SV_SOUND][1]=settings_view.scroll[MP_SV_SOUND][1]=0;return;
  case MP_SV_AUDIO_DIAGNOSTICS_BACK:settings_sound_page=settings_snapshot.sound_page=0;settings_view.selected[MP_SV_SOUND][1]=settings_sound_parent_row;return;
  case MP_SV_RESET_AUDIO:
-  mp_settings_set(settings,MP_SETTING_VOLUME,5);mp_settings_set(settings,MP_SETTING_SOUND_OUTPUT,MP_SOUND_AUTO);mp_settings_set(settings,MP_SETTING_NAV_SOUND,0);mp_settings_set(settings,MP_SETTING_NAV_TONE,MP_NAV_SOUND_DEFAULT);mp_settings_set(settings,MP_SETTING_NAV_VOLUME,100);mp_settings_set(settings,MP_SETTING_NOTIFICATION_SOUND,0);mp_settings_set(settings,MP_SETTING_NOTIFICATION_TONE,MP_NOTIFICATION_SOUND_DEFAULT);mp_settings_set(settings,MP_SETTING_NOTIFICATION_VOLUME,100);mp_settings_set(settings,MP_SETTING_AUDIO_POLICY,0);mp_settings_set(settings,MP_SETTING_PREVIEW_AUDIO,0);mp_settings_request_flush(settings);return;
+  mp_settings_set(settings,MP_SETTING_VOLUME,5);mp_settings_set(settings,MP_SETTING_SOUND_OUTPUT,MP_SOUND_AUTO);mp_settings_set(settings,MP_SETTING_NAV_SOUND,0);mp_settings_set(settings,MP_SETTING_NAV_TONE,MP_NAV_SOUND_DEFAULT);mp_settings_set(settings,MP_SETTING_NAV_VOLUME,100);mp_settings_set(settings,MP_SETTING_NOTIFICATION_SOUND,0);mp_settings_set(settings,MP_SETTING_NOTIFICATION_TONE,MP_NOTIFICATION_SOUND_DEFAULT);mp_settings_set(settings,MP_SETTING_NOTIFICATION_VOLUME,100);mp_settings_set(settings,MP_SETTING_AUDIO_POLICY,0);mp_settings_request_flush(settings);return;
  case MP_SV_RESET_KEYBOARD:key=MP_SETTING_KEYBOARD_BINDINGS;if(!event.value)event.value=MP_KEYBOARD_BINDINGS_DEFAULT;break;
  case MP_SV_BRIGHTNESS:key=MP_SETTING_BRIGHTNESS;break;
  case MP_SV_SCREEN_OFF:key=MP_SETTING_SCREEN_OFF;break;
@@ -750,7 +748,7 @@ static void settings_change(struct mp_sv_event event)
  }
  default:break;
  }
- if(key!=MP_SETTING_COUNT){mp_settings_set(settings,key,event.value);if(key==MP_SETTING_CONFIRM_B||key==MP_SETTING_REPEAT_DELAY||key==MP_SETTING_REPEAT_INTERVAL||key==MP_SETTING_KEYBOARD_BINDINGS||key==MP_SETTING_SOUND_OUTPUT||key==MP_SETTING_NAV_SOUND||key==MP_SETTING_NOTIFICATION_SOUND||key==MP_SETTING_NAV_TONE||key==MP_SETTING_NOTIFICATION_TONE||key==MP_SETTING_PREVIEW_DELAY||key==MP_SETTING_PREVIEW_AUDIO)mp_settings_request_flush(settings);}
+ if(key!=MP_SETTING_COUNT){mp_settings_set(settings,key,event.value);if(key==MP_SETTING_CONFIRM_B||key==MP_SETTING_REPEAT_DELAY||key==MP_SETTING_REPEAT_INTERVAL||key==MP_SETTING_KEYBOARD_BINDINGS||key==MP_SETTING_SOUND_OUTPUT||key==MP_SETTING_NAV_SOUND||key==MP_SETTING_NOTIFICATION_SOUND||key==MP_SETTING_NAV_TONE||key==MP_SETTING_NOTIFICATION_TONE||key==MP_SETTING_PREVIEW_DELAY)mp_settings_request_flush(settings);}
 }
 
 static void update_clock(struct mp_clock_indicator *indicator, uint64_t now_ms)
@@ -1059,8 +1057,14 @@ int main(int argc, char **argv)
         uint32_t fb;
         unsigned scene,moving,input,selected,count,row;uint64_t input_ns;
         struct mp_status_bar_cache status;
+        /* SDK 1.14.0 damage-aware presents: the app frame this buffer holds, and the other_scene it was painted at. */
+        unsigned app_slot, app_frames, other_scene;
     } rendered[2] = {{.fb = display.front.fb, .scene = 1}, {.fb = 0}};
     unsigned scene = 1, submitted_scene = 1;
+    /* other_scene counts changes other than a new frame of the foreground app; app_frame: one arrived. While only
+     * app frames changed, a buffer can be brought up to date with the app's damage (mp_session_paint_since). */
+    unsigned other_scene = 1;
+    int app_frame = 0;
     /* T110: nonlive_scene is the last scene with a change other than a new preview video frame; home_layout_scene
      * is the scene of the last Home draw. While home_layout_scene >= nonlive_scene only the video changed. */
     unsigned nonlive_scene = 1, home_layout_scene = 0;
@@ -1094,6 +1098,10 @@ int main(int argc, char **argv)
         .from = -MP1_VOLUME_HEIGHT, .target = -MP1_VOLUME_HEIGHT, .easing = MP_EASE_OUT_CUBIC
     };
     int volume_y = -MP1_VOLUME_HEIGHT, previous_volume = -1, last_game_active = 0;
+    /* Over Home and apps the volume indicator sits on its overlay plane, so the frame below is not repainted;
+     * volume_in_frame draws it into the launcher's frame instead while no plane takes it (another system surface
+     * may hold the one usable plane); it tries the plane again the next time the indicator appears. */
+    int volume_in_frame = 0, volume_plane_failures = 0;
 
     const char ready = MP_LAUNCHER_READY;
     if (supervisor >= 0 && write(supervisor, &ready, 1) != 1)
@@ -1213,9 +1221,9 @@ int main(int argc, char **argv)
         (void)mp_settings_get(settings,MP_SETTING_REPEAT_DELAY,&repeat_delay);
         (void)mp_settings_get(settings,MP_SETTING_REPEAT_INTERVAL,&repeat_interval);
         mp_ui_controls_configure((mp_ui_control_policy){confirm_b,(unsigned)repeat_delay,(unsigned)repeat_interval});
-        int animations=1,motion=0,hints=1,percentage=1,wifi_icon=1,artwork_instant=0,clock_mode=2,preview_delay=0,preview_audio=0;
+        int animations=1,motion=0,hints=1,percentage=1,wifi_icon=1,artwork_instant=0,clock_mode=2,preview_delay=0;
         if(!startup_resume_pending){
-        (void)mp_settings_get(settings,MP_SETTING_PREVIEW_DELAY,&preview_delay);(void)mp_settings_get(settings,MP_SETTING_PREVIEW_AUDIO,&preview_audio);
+        (void)mp_settings_get(settings,MP_SETTING_PREVIEW_DELAY,&preview_delay);
         (void)mp_settings_get(settings,MP_SETTING_ANIMATIONS,&animations);(void)mp_settings_get(settings,MP_SETTING_MOTION,&motion);
         (void)mp_settings_get(settings,MP_SETTING_BUTTON_HINTS,&hints);(void)mp_settings_get(settings,MP_SETTING_BATTERY_PERCENT,&percentage);
         (void)mp_settings_get(settings,MP_SETTING_WIFI_INDICATOR,&wifi_icon);(void)mp_settings_get(settings,MP_SETTING_ART_TRANSITIONS,&artwork_instant);
@@ -1265,7 +1273,7 @@ int main(int argc, char **argv)
             if(mp_sv_tick(&settings_view,now_ms,1))redraw=1;
         }
         mp_session_render_health(session,!display.flip_pending||now_ms<display.flip_started_ns/1000000+5000);
-        if(mp_session_tick(session,session_ms))redraw=1;
+        {int changed=mp_session_tick(session,session_ms);if(changed==1)redraw=1;else if(changed==2)app_frame=1;}
         /* RetroArch reports the resume when its first restored frame is on screen (the boot-to-game point).
          * Home stays parked until the game's second frame has been presented too (one frame is 16.7 ms at
          * 59.98 Hz), so nothing competes with the end of RetroArch's startup. */
@@ -1293,7 +1301,7 @@ int main(int argc, char **argv)
         {   /* T099: Home preview video for the selected game (stops for games, apps, modals, the switcher and dimming). */
             int preview_active=home_visible&&home_view.catalog_ready&&home_view.startup_live&&display_idle.phase==MP_DISPLAY_AWAKE&&
                 !power_dialog&&!suspend_pending&&!shutdown_pending&&!mp_session_switcher(session);
-            int preview=mp_home_preview_tick(&home_preview,preview_active,prepare_card?prepare_card->id:NULL,(unsigned)preview_delay,preview_audio,
+            int preview=mp_home_preview_tick(&home_preview,preview_active,prepare_card?prepare_card->id:NULL,(unsigned)preview_delay,
                 now_ms,session,&home_view.video);
             if(preview==1)redraw=1;
             else if(preview==2)video_frame=1;
@@ -1428,11 +1436,23 @@ int main(int argc, char **argv)
         int panel_y = mp_ui_motion_value(&volume_slide, &volume_clock);
         if (panel_y != volume_y || (panel_y > -MP1_VOLUME_HEIGHT && volume != previous_volume) ||
             last_game_active != display.game_active ||
-            (display.game_active && display.game_overlay_visible && display.game_volume &&
+            (display.game_active && mp1_display_overlay_visible(&display, MP1_OVERLAY_VOLUME) &&
+             display.game_volume &&
              __atomic_load_n(&display.game_volume->consumer_version, __ATOMIC_ACQUIRE) == MP_VOLUME_PANEL_VERSION)) {
-            int result = display.game_active ?
-                mp1_display_volume(&display, panel_y, volume, paint_volume_panel) : 0;
-            if (!display.game_active)
+            int result;
+            if (display.game_active || !volume_in_frame) {
+                result = mp1_display_volume(&display, panel_y, volume, paint_volume_panel);
+                if (!display.game_active && result && panel_y > -MP1_VOLUME_HEIGHT &&
+                    !display.flip_pending && !mp1_display_overlay_visible(&display, MP1_OVERLAY_VOLUME) &&
+                    ++volume_plane_failures >= 30) {
+                    volume_in_frame = 1; /* no plane takes it over Home: draw it in the frame until it hides */
+                    result = 0;
+                }
+                if (!result)
+                    volume_plane_failures = 0;
+            } else
+                result = 0;
+            if (!display.game_active && volume_in_frame)
                 redraw = 1;
             if (result)
                 mp_ui_clock_request(&volume_clock, 8);
@@ -1440,14 +1460,21 @@ int main(int argc, char **argv)
                 volume_y = panel_y;
                 previous_volume = volume;
                 last_game_active = display.game_active;
+                if (panel_y <= -MP1_VOLUME_HEIGHT)
+                    volume_in_frame = 0;
             }
         }
         if (redraw) {
             ++scene;
             nonlive_scene = scene;
+            ++other_scene;
             redraw = 0;
-        } else if (video_frame)
+        } else if (video_frame) {
             ++scene;
+            ++other_scene;
+        } else if (app_frame)
+            ++scene;
+        app_frame = 0;
         /* Keep every tray repaint out of the pending checkpoint handoff. */
         int tray_visible = !startup_resume_pending && !mp_session_presenting_emulator(session);
         if (tray_visible) mp_status_bar_tick(&status_bar, now_ms, 1);
@@ -1468,6 +1495,22 @@ int main(int argc, char **argv)
                 uint64_t paint_started=render_profile_fd>=0?mp1_boot_ns():0;
                 int full=mark->fb!=back->fb || mark->scene!=scene || moved_outline ||
                     mp_session_notifications_visible(session) || mp_session_text_active(session) || modal;
+                /* Only the foreground app's frames changed since this buffer was painted: copy their damage. */
+                unsigned frame_slot=0,frame_count=mp_session_frame_mark(session,&frame_slot);
+                if(full&&mark->fb==back->fb&&mark->other_scene==other_scene&&!moved_outline&&!show_status_edges&&
+                   !modal&&panel_y<=-MP1_VOLUME_HEIGHT&&mp_session_presenting(session)&&
+                   !mp_session_notifications_visible(session)&&!mp_session_text_active(session)){
+                    struct mp_ui_rect changed;
+                    if(mp_session_paint_since(session,&surface,mark->app_slot,mark->app_frames,&changed)){
+                        full=0;
+                        mark->scene=scene;
+                        if(changed.width&&tray_visible&&changed.x<status_bounds.x+(int)status_bounds.width&&
+                           status_bounds.x<changed.x+(int)changed.width&&changed.y<status_bounds.y+(int)status_bounds.height&&
+                           status_bounds.y<changed.y+(int)changed.height)
+                            mark->status.valid=0; /* the app's pixels covered part of the bar: draw it again */
+                    }
+                }
+                mark->app_slot=frame_slot;mark->app_frames=frame_count;mark->other_scene=other_scene;
                 mark->input=animation_input;mark->input_ns=animation_input_ns;mark->row=home_view.row;mark->selected=home_view.index[home_view.row];mark->count=home_view.rows[home_view.row].count;
                 mark->moving=home_visible&&mp_home_view_wait(&home_view,mp1_boot_ns()/1000000)!=UINT_MAX;
                 if(render_profile_fd>=0)mp_home_view_navigation_snapshot(&home_view,mark->nav_source,sizeof mark->nav_source,mark->nav_screen,sizeof mark->nav_screen,&mark->nav_selected,&mark->nav_count);
@@ -1517,7 +1560,7 @@ int main(int argc, char **argv)
                 mp_session_painted(session);
                 if(power_dialog)paint_power_dialog(&surface,power_message,shutdown_pending);
                 else if(switcher_open)mp_session_paint_switcher(session,&surface);
-                if (panel_y > -MP1_VOLUME_HEIGHT)
+                if (volume_in_frame && panel_y > -MP1_VOLUME_HEIGHT)
                     paint_volume_panel(&surface, MP1_VOLUME_X, panel_y, volume);
                 uint64_t before_flip=mp1_boot_ns();
                 if (painted >= 0 && !mp1_display_flip(&display)) {
@@ -1818,10 +1861,9 @@ int main(int argc, char **argv)
                     report_fonts(&home_view,font_mask(&home_view,&battery_indicator,&clock_indicator));
                     continue;
                 }
-                if(page==HOME&&event.code==BTN_TR2&&mp_home_preview_visible(&home_preview)){
-                    /* R2 toggles preview sound while a preview video is visible; it stays a system setting. */
-                    preview_audio=mp_home_preview_toggle_audio(&home_preview);
-                    mp_settings_set(settings,MP_SETTING_PREVIEW_AUDIO,preview_audio);mp_settings_request_flush(settings);home_view.video.audio=preview_audio;
+                if(page==HOME&&event.code==BTN_TR2&&mp_home_preview_offered(&home_preview)){
+                    /* T127: R2 starts the offered preview video, or stops and frees the playing one. */
+                    (void)mp_home_preview_toggle(&home_preview,session);
                     redraw=1;continue;
                 }
                 if(page==HOME){

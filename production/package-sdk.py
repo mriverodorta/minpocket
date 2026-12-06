@@ -40,7 +40,7 @@ if ui_library.is_file():
 elif a.ui_library:
     p.error('The UI shared library does not exist')
 files['lib/pkgconfig/minpocket.pc']=(native/'sdk/minpocket.pc.in').read_text().replace('@PREFIX@','${pcfiledir}/../..').encode()
-files['build-info.json']=(json.dumps({'sdk_release':'1.13.0','ui_release':'1.28.0-r3','abi':1,'target':'aarch64-unknown-linux-musl','buildroot':'2025.02.19','gcc':'13.4.0','musl':'1.2.6','python':'3.12.15','lua':'5.4.8','rust_example_compiler':'1.96.1','display':[960,720],'pixel_format':'0x00RRGGBB','license':'GPL-2.0-only'},indent=2)+'\n').encode()
+files['build-info.json']=(json.dumps({'sdk_release':'1.14.0','ui_release':'1.28.0-r4','abi':1,'target':'aarch64-unknown-linux-musl','buildroot':'2025.02.19','gcc':'13.4.0','musl':'1.2.6','python':'3.12.15','lua':'5.4.8','rust_example_compiler':'1.96.1','display':[960,720],'pixel_format':'0x00RRGGBB','license':'GPL-2.0-only'},indent=2)+'\n').encode()
 a.output.parent.mkdir(parents=True,exist_ok=True)
 with a.output.open('wb') as f,gzip.GzipFile(fileobj=f,mode='wb',filename='',mtime=0) as gz,tarfile.open(fileobj=gz,mode='w') as tar:
     for name,body in sorted(files.items()):

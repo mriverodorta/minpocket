@@ -272,7 +272,7 @@
             "gap": 8,
             "align_y": "center",
             "opacity": 255,
-            "opacity_from": "home.selected.video.opacity",
+            "opacity_from": "home.video.hint.opacity",
             "children": [
               {
                 "type": "icon",
@@ -285,8 +285,8 @@
               },
               {
                 "type": "icon",
-                "id": "midnightVideoAudio",
-                "bind": "home.video.audio",
+                "id": "midnightVideoAction",
+                "bind": "home.video.action",
                 "width": 32,
                 "height": 32,
                 "fit": "contain",

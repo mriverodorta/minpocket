@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Home preview controller (T099): gain ramp, video lookup, selection delay, video fade-in, the carousel fade to 35%,
- * preview sound with its 1.5 s fades, instant video swap on a selection change while the old sound fades out, and the
- * stop/flush, and the frame-only redraw signal (T110). The SDK player runs a fake gst-launch that plays a 4x2 clip with two seconds of constant PCM. */
+/* Home preview controller (T099, T127 play step): gain ramp, video lookup, selection delay, the R2 legend offer that
+ * starts no player, R2 play with the video and carousel fades and sound fading in, R2 stop that frees the player,
+ * a selection change that stops and frees everything at once, stop/flush, and the frame-only redraw signal (T110). The SDK player runs a fake gst-launch that plays a 4x2 clip with two seconds of constant PCM. */
 #define _GNU_SOURCE
 #include "../home-preview.h"
 #include "../session/session.h"
@@ -50,13 +50,13 @@ static void write_file(const char *path, const char *text, mode_t mode)
 }
 
 /* One launcher loop iteration: wait on the player's descriptors (at most 10 ms), then tick. */
-static int step(struct mp_home_preview *pv, const char *selected, int audio, uint64_t *now, struct mp_home_video *video)
+static int step(struct mp_home_preview *pv, const char *selected, uint64_t *now, struct mp_home_video *video)
 {
     struct pollfd fds[6];
     unsigned n = mp_home_preview_pollfds(pv, fds, 6);
     (void)poll(fds, n, 10);
     *now += 10;
-    return mp_home_preview_tick(pv, 1, selected, 1, audio, *now, (struct mp_session *)pv, video);
+    return mp_home_preview_tick(pv, 1, selected, 1, *now, (struct mp_session *)pv, video);
 }
 
 int main(void)
@@ -117,34 +117,48 @@ int main(void)
     video.fd = -1;
     video.dmabuf.fd = -1;
 
-    /* Previews off or Home inactive: nothing starts and nothing waits. */
-    assert(!mp_home_preview_tick(&pv, 1, "game1", 0, 1, 0, (struct mp_session *)&pv, &video));
-    assert(mp_home_preview_wait(&pv, 0, 0) == UINT_MAX && !pv.player);
-    assert(!mp_home_preview_tick(&pv, 0, "game1", 1, 1, 0, (struct mp_session *)&pv, &video) && !pv.player);
+    /* Previews off or Home inactive: nothing is offered and nothing waits. */
+    assert(!mp_home_preview_tick(&pv, 1, "game1", 0, 0, (struct mp_session *)&pv, &video));
+    assert(mp_home_preview_wait(&pv, 0, 0) == UINT_MAX && !pv.player && !pv.offered);
+    assert(!mp_home_preview_tick(&pv, 0, "game1", 1, 0, (struct mp_session *)&pv, &video) && !pv.player);
 
-    /* Selected for less than the delay: no player yet, the wait ends at the delay. */
+    /* Selected for less than the delay: no offer yet, the wait ends at the delay; R2 does nothing. */
     uint64_t now = 1000;
-    mp_home_preview_tick(&pv, 1, "game1", 1, 1, now, (struct mp_session *)&pv, &video);
-    assert(!pv.player && mp_home_preview_wait(&pv, 1, now) == 1000 && !video.pixels);
+    mp_home_preview_tick(&pv, 1, "game1", 1, now, (struct mp_session *)&pv, &video);
+    assert(!pv.offered && mp_home_preview_wait(&pv, 1, now) == 1000 && !video.pixels && !video.hint);
+    assert(!mp_home_preview_offered(&pv) && !mp_home_preview_toggle(&pv, (struct mp_session *)&pv) && !pv.player);
     now += 999;
-    mp_home_preview_tick(&pv, 1, "game1", 1, 1, now, (struct mp_session *)&pv, &video);
-    assert(!pv.player && mp_home_preview_wait(&pv, 1, now) == 1);
+    mp_home_preview_tick(&pv, 1, "game1", 1, now, (struct mp_session *)&pv, &video);
+    assert(!pv.offered && mp_home_preview_wait(&pv, 1, now) == 1);
 
-    /* Delay reached: the player starts; the video fades in over 500 ms after its first frame. */
+    /* Delay reached: the R2 + play legend fades in over 500 ms; no player starts (no decoding, no battery cost). */
     now += 1;
-    mp_home_preview_tick(&pv, 1, "game1", 1, 1, now, (struct mp_session *)&pv, &video);
-    assert(pv.player && !mp_home_preview_visible(&pv));
+    assert(mp_home_preview_tick(&pv, 1, "game1", 1, now, (struct mp_session *)&pv, &video) == 0);
+    assert(pv.offered && !pv.player && video.hint == 0 && mp_home_preview_wait(&pv, 1, now) == 16);
+    now += 250;
+    assert(mp_home_preview_tick(&pv, 1, "game1", 1, now, (struct mp_session *)&pv, &video) == 1);
+    assert(video.hint > 100 && video.hint < 155 && !video.playing && mp_home_preview_offered(&pv));
+    now += 250;
+    mp_home_preview_tick(&pv, 1, "game1", 1, now, (struct mp_session *)&pv, &video);
+    assert(video.hint == 255 && !pv.player && mp_home_preview_wait(&pv, 1, now) == UINT_MAX);
+    for (int i = 0; i < 50; ++i) /* the offer stays without a player */
+        assert(step(&pv, "game1", &now, &video) == 0);
+    assert(!pv.player && video.hint == 255 && !packets);
+
+    /* R2: the player starts; the video fades in over 500 ms after its first frame; the legend shows stop. */
+    assert(mp_home_preview_toggle(&pv, (struct mp_session *)&pv) == 1 && pv.player && !mp_home_preview_visible(&pv));
     unsigned redraws = 0, partial = 0;
     for (int i = 0; i < 200 && video.opacity < 255; ++i) {
-        redraws += (unsigned)step(&pv, "game1", 1, &now, &video);
+        redraws += (unsigned)step(&pv, "game1", &now, &video);
         if (video.opacity && video.opacity < 255)
             partial = 1;
     }
     assert(video.opacity == 255 && partial && redraws && mp_home_preview_visible(&pv));
+    assert(video.playing && video.hint == 255 && video.audio == 1);
     /* The carousel fades with the video's first frame: still part way at 500 ms, 35% (89) after 1.5 s. */
     assert(video.carousel < 255 && video.carousel > MP_HOME_PREVIEW_CAROUSEL_OPACITY);
     for (int i = 0; i < 200 && video.carousel > MP_HOME_PREVIEW_CAROUSEL_OPACITY; ++i)
-        step(&pv, "game1", 1, &now, &video);
+        step(&pv, "game1", &now, &video);
     assert(video.carousel == MP_HOME_PREVIEW_CAROUSEL_OPACITY && now - pv.shown_ms >= 1490 &&
            now - pv.shown_ms <= 1530);
     /* T110: with both fades done, a new frame (the looped clip starting again) is the only change: the tick returns
@@ -153,49 +167,62 @@ int main(void)
     struct timespec started, current;
     clock_gettime(CLOCK_MONOTONIC, &started);
     do {
-        int result = step(&pv, "game1", 1, &now, &video);
+        int result = step(&pv, "game1", &now, &video);
         assert(result != 1);
         frame_only |= result == 2;
         clock_gettime(CLOCK_MONOTONIC, &current);
     } while (!frame_only && current.tv_sec - started.tv_sec < 5);
     assert(frame_only && video.opacity == 255);
     assert(video.pixels && video.width == 4 && video.height == 2 && video.pixels[0] == 0x41414141u && video.fd >= 0);
-    assert(video.audio == 1 && packets);
-    /* Sound fades in: the first packet starts near silence and stays below the full level. */
+    assert(packets);
+    /* Sound is always on and fades in: the first packet starts near silence and stays below the full level. */
     assert(abs(first_packet[0]) < 8 && first_packet[MP_AUDIO_SAMPLES - 1] < LEVEL);
-
-    /* Muting with R2 fades out; unmuting fades back in. */
-    assert(mp_home_preview_toggle_audio(&pv) == 0 && pv.voice.target == 0);
-    for (int i = 0; i < 300 && pv.voice.gain; ++i)
-        step(&pv, "game1", 0, &now, &video);
-    assert(!pv.voice.gain && video.audio == 0 && video.opacity == 255);
-    assert(mp_home_preview_toggle_audio(&pv) == 1 && pv.voice.target == MP_HOME_PREVIEW_GAIN_ONE);
     for (int i = 0; i < 300 && pv.voice.gain < MP_HOME_PREVIEW_GAIN_ONE / 2; ++i)
-        step(&pv, "game1", 1, &now, &video);
+        step(&pv, "game1", &now, &video);
     assert(pv.voice.gain >= MP_HOME_PREVIEW_GAIN_ONE / 2);
 
-    /* Another game: the video goes at once; the old sound keeps fading out on its own; no video for game2. */
-    unsigned before = packets;
-    step(&pv, "game2", 1, &now, &video);
-    assert(!pv.player && pv.leaving && !video.pixels && video.opacity == 0 && !mp_home_preview_visible(&pv));
-    assert(video.carousel == 255); /* opaque again at once */
-    for (int i = 0; i < 400 && pv.leaving; ++i)
-        step(&pv, "game2", 1, &now, &video);
-    assert(!pv.leaving && packets > before);
-    for (int i = 0; i < 120; ++i)
-        step(&pv, "game2", 1, &now, &video);
-    assert(!pv.player && !strcmp(pv.missing, "game2") && mp_home_preview_wait(&pv, 1, now) == UINT_MAX);
-
-    /* Leaving Home stops everything and flushes the audio service's preview ring once. */
+    /* R2 again: the player is freed and the sound flushed at once; the legend stays and shows play again. */
     unsigned flushed = flushes;
-    mp_home_preview_tick(&pv, 0, "game2", 1, 1, now, (struct mp_session *)&pv, &video);
-    mp_home_preview_tick(&pv, 0, "game2", 1, 1, now + 10, (struct mp_session *)&pv, &video);
-    assert(flushes == flushed + 1 && !pv.player && !pv.leaving && !video.pixels);
+    assert(mp_home_preview_toggle(&pv, (struct mp_session *)&pv) == 0);
+    assert(!pv.player && flushes == flushed + 1 && pv.offered && !pv.voice.gain);
+    assert(step(&pv, "game1", &now, &video) == 1);
+    assert(!video.pixels && video.opacity == 0 && !video.playing && video.hint == 255 && video.carousel == 255);
+    assert(mp_home_preview_pollfds(&pv, (struct pollfd[6]){0}, 6) == 0);
+    /* And R2 plays it again. */
+    assert(mp_home_preview_toggle(&pv, (struct mp_session *)&pv) == 1 && pv.player);
+    for (int i = 0; i < 200 && !mp_home_preview_visible(&pv); ++i)
+        step(&pv, "game1", &now, &video);
+    assert(mp_home_preview_visible(&pv));
+
+    /* Another game: the video, its sound and the legend go at once and the player is freed; no video for game2, so
+     * game2 is never offered and R2 does nothing there. */
+    flushed = flushes;
+    assert(step(&pv, "game2", &now, &video) == 1);
+    assert(!pv.player && !pv.offered && flushes == flushed + 1 && !video.pixels && video.opacity == 0 && !video.hint);
+    assert(video.carousel == 255 && !mp_home_preview_visible(&pv)); /* opaque again at once */
+    for (int i = 0; i < 120; ++i)
+        step(&pv, "game2", &now, &video);
+    assert(!pv.player && !pv.offered && !strcmp(pv.missing, "game2") && mp_home_preview_wait(&pv, 1, now) == UINT_MAX);
+    assert(!mp_home_preview_toggle(&pv, (struct mp_session *)&pv) && !pv.player);
+
+    /* Back to game1: offered again after the delay; leaving Home withdraws it and flushes the audio ring once. */
+    step(&pv, "game1", &now, &video);
+    for (int i = 0; i < 160 && video.hint < 255; ++i)
+        step(&pv, "game1", &now, &video);
+    assert(pv.offered && video.hint == 255);
+    assert(mp_home_preview_toggle(&pv, (struct mp_session *)&pv) == 1);
+    for (int i = 0; i < 50; ++i)
+        step(&pv, "game1", &now, &video);
+    flushed = flushes;
+    mp_home_preview_tick(&pv, 0, "game1", 1, now, (struct mp_session *)&pv, &video);
+    mp_home_preview_tick(&pv, 0, "game1", 1, now + 10, (struct mp_session *)&pv, &video);
+    assert(flushes <= flushed + 1 && !pv.player && !pv.offered && !video.pixels && !video.hint);
 
     char command[PATH_MAX + 16];
     snprintf(command, sizeof command, "rm -rf '%s'", dir);
     assert(!system(command));
-    puts("Home preview: gain ramps, video lookup, selection delay, video fade, carousel fade, R2 sound fades, instant "
-         "swap with sound fade-out, stop/flush and frame-only redraws passed.");
+    puts("Home preview: gain ramps, video lookup, selection delay, R2 legend offer without a player, R2 play with "
+         "video/carousel/sound fades, R2 stop that frees the player, instant stop on a selection change, stop/flush "
+         "and frame-only redraws passed.");
     return 0;
 }

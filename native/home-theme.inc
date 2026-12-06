@@ -102,8 +102,8 @@ static int home_theme_resolve(void *context, const char *bind,
     value->number = mp_ui_button_hints();
     return 1;
   }
-  /* Home preview video: frames from shared memory (zero-copy GPU upload), opacity for the fade and the R2 legend
-   * (plain speaker while muted, crossed speaker while sound plays). */
+  /* Home preview video: frames from shared memory (zero-copy GPU upload), opacity for the fade, and the R2 legend
+   * (T127: fades in when a video is offered; play icon, stop icon while it plays). */
   if (!strcmp(bind, "home.selected.video")) {
     const struct mp_home_video *video = &v->video;
     if (!mp_home_video_present(video) || !video->opacity || !video->width || !video->height)
@@ -142,8 +142,17 @@ static int home_theme_resolve(void *context, const char *bind,
     value->icon = mp_icon_font_mp1_button_r2_outline;
     return 1;
   }
+  if (!strcmp(bind, "home.video.hint.opacity")) {
+    value->number = (int)v->video.hint;
+    return 1;
+  }
+  if (!strcmp(bind, "home.video.action")) {
+    value->icon = v->video.playing ? mp_icon_font_stop : mp_icon_font_play;
+    return 1;
+  }
+  /* Deprecated (T127, themes 1.3.4): preview sound is always on; kept for older themes. Use home.video.action. */
   if (!strcmp(bind, "home.video.audio")) {
-    value->icon = v->video.audio ? mp_icon_font_volume_x : mp_icon_font_volume_2;
+    value->icon = mp_icon_font_volume_2;
     return 1;
   }
   if(!strncmp(bind,"library.system.",15)||(source&&!strcmp(source,"library.systems"))){

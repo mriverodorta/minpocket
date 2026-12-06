@@ -515,9 +515,95 @@ static void sound_feedback_test(void)
 #include "checkpoint-session.inc"
 #include "install-flow-session.inc"
 #include "automation-session.inc"
+/* SDK 1.14.0 damage-aware presents: frames with damage are copied rectangle by rectangle into a buffer that holds an
+ * older frame of the same app (row copies for portrait frames); anything unknown makes the caller paint everything. */
+static struct mp_packet frame_packet(int buffer,unsigned flags,const struct mp_frame_rect *rects,int count)
+{
+ struct mp_packet p={.type=MP_APP_FRAME,.a=buffer,.b=(int32_t)flags,.c=count};
+ if(count>0)memcpy(p.text,rects,(size_t)count*sizeof *rects);
+ return p;
+}
+static void present_test_frame(struct app *a,int buffer,unsigned flags,const struct mp_frame_rect *rects,int count,uint32_t seed)
+{
+ uint32_t *px=a->surface->pixels[buffer];
+ for(size_t i=0;i<MP_APP_PIXELS;i++)px[i]=seed^(uint32_t)(i*2654435761u);
+ a->frame=buffer;++a->frames;
+ struct mp_packet p=frame_packet(buffer,flags,rects,count);
+ record_damage(a,&p);
+}
+static int expected_matches(const uint32_t *scan,size_t pitch,const struct app *a,int x0,int y0,int x1,int y1)
+{
+ /* scan is the MP1 portrait scanout (720 wide, 960 rows): frame pixel (x, y) at [(959 - x) * pitch + y]. */
+ const uint32_t *px=a->surface->pixels[a->frame];
+ for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){
+  uint32_t want=a->portrait?px[(size_t)(MP_APP_WIDTH-1-x)*MP_APP_HEIGHT+(size_t)y]:px[(size_t)y*MP_APP_WIDTH+(size_t)x];
+  if(scan[(size_t)(MP_APP_WIDTH-1-x)*pitch+(size_t)y]!=want)return 0;
+ }
+ return 1;
+}
+static void damage_present_test(void)
+{
+ static struct mp_session m;memset(&m,0,sizeof m);
+ m.count=2;m.foreground=1;
+ struct app *a=&m.apps[1];a->ready=1;a->display=1;a->surface=calloc(1,sizeof *a->surface);assert(a->surface);
+ const size_t pitch=MP_APP_HEIGHT+16; /* a scanout pitch wider than the row */
+ uint32_t *scan=calloc(pitch*MP_APP_WIDTH,sizeof *scan);assert(scan);
+ struct mp_font_surface surface={.pixels=scan+(MP_APP_WIDTH-1)*pitch,.width=MP_APP_WIDTH,.height=MP_APP_HEIGHT,
+                                 .x_stride=-(ptrdiff_t)pitch,.y_stride=1};
+ struct mp_ui_rect changed;
+ /* Frame 1: portrait, no damage (whole). The full paint copies rows; nothing is known before it. */
+ present_test_frame(a,0,MP_FRAME_PORTRAIT,NULL,0,0x11111111u);
+ assert(a->portrait&&a->damage[1].full);
+ mp_session_paint(&m,&surface);
+ assert(expected_matches(scan,pitch,a,0,0,MP_APP_WIDTH,MP_APP_HEIGHT));
+ unsigned slot=0,mark=mp_session_frame_mark(&m,&slot);assert(slot==1&&mark==1);
+ assert(mp_session_paint_since(&m,&surface,1,mark,&changed)==1&&changed.width==0); /* nothing new */
+ /* Frames 2 and 3 with damage: a buffer still at frame 1 gets both rectangles from frame 3 and nothing else. */
+ const struct mp_frame_rect row={232,300,704,56},value={760,308,160,40};
+ present_test_frame(a,1,MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE,&row,1,0x22222222u);
+ present_test_frame(a,0,MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE,&value,1,0x33333333u);
+ uint32_t *before=malloc(pitch*MP_APP_WIDTH*sizeof *before);assert(before);memcpy(before,scan,pitch*MP_APP_WIDTH*sizeof *before);
+ assert(mp_session_paint_since(&m,&surface,1,mark,&changed)==1);
+ assert(changed.x==232&&changed.y==300&&changed.width==704&&changed.height==56);
+ assert(expected_matches(scan,pitch,a,232,300,936,356)&&expected_matches(scan,pitch,a,760,308,920,348));
+ for(size_t i=0;i<pitch*MP_APP_WIDTH;i++){
+  int x=MP_APP_WIDTH-1-(int)(i/pitch),y=(int)(i%pitch);
+  int inside=(x>=232&&x<936&&y>=300&&y<356)||(x>=760&&x<920&&y>=308&&y<348);
+  assert(inside||scan[i]==before[i]);
+ }
+ /* Rectangles are clipped to the frame; a frame that changes orientation, or has no damage, is whole. */
+ mark=mp_session_frame_mark(&m,NULL);
+ const struct mp_frame_rect edge={-10,700,40,100};
+ present_test_frame(a,1,MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE,&edge,1,0x44444444u);
+ const struct app_damage *d=&a->damage[a->frames%4];
+ assert(d->frame==4&&!d->full&&d->count==1&&d->rects[0].x==0&&d->rects[0].width==30&&d->rects[0].height==20);
+ assert(mp_session_paint_since(&m,&surface,1,mark,&changed)==1&&expected_matches(scan,pitch,a,0,700,30,720));
+ mark=mp_session_frame_mark(&m,NULL);
+ present_test_frame(a,0,MP_FRAME_DAMAGE,&row,1,0x55555555u); /* landscape now */
+ assert(!a->portrait&&a->damage[a->frames%4].full&&!mp_session_paint_since(&m,&surface,1,mark,&changed));
+ mp_session_paint(&m,&surface);assert(expected_matches(scan,pitch,a,0,0,MP_APP_WIDTH,MP_APP_HEIGHT));
+ /* Landscape damage is rotated per pixel. */
+ mark=mp_session_frame_mark(&m,NULL);
+ present_test_frame(a,1,MP_FRAME_DAMAGE,&value,1,0x66666666u);
+ assert(mp_session_paint_since(&m,&surface,1,mark,&changed)==1&&expected_matches(scan,pitch,a,760,308,920,348));
+ /* Too old (more frames than the history), another slot, an emulator: unknown. */
+ mark=mp_session_frame_mark(&m,NULL);
+ for(int i=0;i<5;i++)present_test_frame(a,i&1,MP_FRAME_DAMAGE,&value,1,(uint32_t)i);
+ assert(!mp_session_paint_since(&m,&surface,1,mark,&changed));
+ mark=mp_session_frame_mark(&m,NULL);
+ assert(!mp_session_paint_since(&m,&surface,2,mark,&changed));
+ a->descriptor.emulator=1;present_test_frame(a,0,MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE,&value,1,7);
+ assert(!a->portrait&&a->damage[a->frames%4].full);
+ /* A too-long damage list is a whole frame. */
+ a->descriptor.emulator=0;
+ struct mp_packet bad=frame_packet(1,MP_FRAME_DAMAGE,&value,1);bad.c=MP_FRAME_MAX_RECTS+1;
+ ++a->frames;record_damage(a,&bad);assert(a->damage[a->frames%4].full);
+ free(before);free(scan);free(a->surface);
+}
 int main(void)
 {
  if(getenv("MP_RESIDENT_REFUSAL_ONLY")){resident_refusal_reap_test();return 0;}
+ damage_present_test();
  managed_start_test();
  catalog_ready_test();
  startup_safety_test();
@@ -616,6 +702,11 @@ int main(void)
  event.value=0;assert(mp_session_input(&m,&event));assert(m.switcher);
  event.code=KEY_DOWN;event.value=1;assert(mp_session_input(&m,&event));assert(m.selected==0);
  unsigned slots[MP_SESSION_MAX];assert(switchable(&m,slots)==2&&slots[1]==1);
+ /* MinPocket (Home, slot 0) has no pid of its own: Switch must focus it, not try to reopen it as a closed app
+  * with a job (found during the T106 owner test, 2026-12-04). */
+ assert(m.selected==0);event.code=BTN_EAST;event.value=1;assert(mp_session_input(&m,&event));
+ assert(!m.switcher&&m.foreground==0);event.value=0;assert(!mp_session_input(&m,&event)); /* Home reads its own input */
+ m.foreground=1;m.apps[1].state=MP_APP_FOREGROUND;m.switcher=1;m.selected=0;
  mode_input(&m,1,10000);mode_input(&m,0,10020);assert(m.switcher);
  mode_input(&m,1,10100);mode_input(&m,0,10120);assert(!m.switcher);
  mode_input(&m,1,11000);mode_input(&m,0,11400);mode_input(&m,1,11420);assert(!m.switcher);mode_input(&m,0,11440);

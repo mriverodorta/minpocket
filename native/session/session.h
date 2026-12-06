@@ -63,6 +63,13 @@ int mp_session_switcher(const struct mp_session *);
  * open=0 refocuses that game. Returns 0 when nothing needed to change. */
 int mp_session_system_modal(struct mp_session *,int open);
 void mp_session_paint(struct mp_session *,const struct mp_font_surface *);
+/* SDK 1.14.0 damage-aware presents. mp_session_frame_mark(): the foreground slot and its frame count, to keep with a
+ * screen buffer painted from it. mp_session_paint_since(): copies only what the foreground app changed after that
+ * mark into a buffer that holds that frame; 0 when that is not known (another app, an emulator, a frame without
+ * damage, too old), so the caller paints everything. bounds: what was copied, in frame coordinates. */
+unsigned mp_session_frame_mark(const struct mp_session *,unsigned *slot);
+int mp_session_paint_since(struct mp_session *,const struct mp_font_surface *,unsigned slot,unsigned frames,
+                           struct mp_ui_rect *bounds);
 void mp_session_paint_switcher(struct mp_session *,const struct mp_font_surface *);
 int mp_session_notifications_visible(const struct mp_session *);
 unsigned mp_session_notifications_wait(const struct mp_session *,uint64_t now_ms);

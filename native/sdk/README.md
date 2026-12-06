@@ -73,6 +73,19 @@ The surface is 960×720 logical pixels, row-major, with a 960-pixel stride. Each
 4. Submit with `mp_client_present`.
 5. Wait for a frame acknowledgement before reusing shared storage.
 
+### Presenting only what changed (SDK 1.14.0)
+
+`mp_client_present_damage(c, rects, count, flags)` presents like `mp_client_present` and also says which rectangles
+changed since the app's previous present (960x720 coordinates, up to `MP_PRESENT_MAX_RECTS`; more are merged into their
+bounding box; `count` 0 means the whole frame). The system then copies only those rectangles to the screen instead of
+the whole frame. With `MP_PRESENT_PORTRAIT` the buffer holds the frame already rotated for the panel (720 wide, 960
+rows: pixel (x, y) at `[(959 - x) * 720 + y]`, what MinPocket UI 2 writes with `MP_UI_ORIENT_270`); the system then
+copies rows and never rotates. Damage means "changed since my previous present", whichever of the two buffers it went
+to: an app that double-buffers copies into the buffer it fills whatever changed since that buffer was last presented.
+SDK modals draw landscape over the frame, so a portrait present while one is shown fails with `EINVAL`; while a modal
+is shown or right after it closes, the whole frame is presented. Emulator apps always present whole landscape frames.
+Requires SDK 1.14.0-r1 (`MINPOCKET_1_12`).
+
 `begin_frame` returns NULL while hidden or while the previous frame awaits acknowledgement. Never retain a writable pointer across presentation or context destruction. Event polling sends the existing heartbeat. GUI apps must not block that thread with scraping, decoding, or lengthy work. Use worker threads/processes and return results to the UI thread. A failed GUI handshake, disconnected channel, or missing heartbeat returns control to Home. Applications close their context on normal exit.
 
 Only the foreground GUI receives controller input. Double-tap M opens the system switcher; applications cannot capture that gesture. The switcher lists open GUIs, not closed apps or services. A hidden background-capable GUI can keep working. A GUI without background capability freezes. The emulator rule allows only one executing emulator; suspended instances can remain installed/open.
@@ -748,6 +761,10 @@ SDK 1.10.0-r1 (2026-12-03, T109) adds [background jobs for app workers](#backgro
 SDK 1.11.0-r1 (2026-12-03, T110) adds [dmabuf JPEG sources](#media-jpeg-screenshots-and-thumbnails) (`mp_media_jpeg_start_dmabuf`) under MINPOCKET_1_9 and plays video with the RGA importing the decoder's buffers. It ships with UI 1.26.0-r1, which adds `mp_ui_scene_draw_live` under MINPOCKET_UI_1_18. Declare 1.11.0-r1 and 1.26.0-r1 as the minimums for them.
 
 SDK 1.12.0-r1 (2026-12-04, T113/T114) adds [dmabuf video frames](#media-video-playback) (`mp_media_video_open_with`, `mp_media_video_latest_dmabuf`) under MINPOCKET_1_10. It ships with UI 1.27.0-r1, which adds the scene flag `MP_UI_SCENE_IMAGE_DMABUF` and the appended `image_dmabuf` value field (no new symbols). Declare 1.12.0-r1 and 1.27.0-r1 as the minimums for them; the dmabuf mode also needs the GStreamer runtime 1.28.9-r7. UI 1.27.0-r2 (T118) shows a task manager status in parentheses after the task name instead of on a line under the icons; the panel is one line shorter (no API change).
+
+UI 1.28.0-r4 (2026-12-05, T129) fixes settings sliders whose minimum is not zero: the track fills from the minimum, so the lowest value shows an empty track, and the slider dialog shows the same percentage as the row. Sliders that start at zero are unchanged. No API change.
+
+SDK 1.14.0-r1 (2026-12-05, T124 phase 3) adds [damage-aware presents](#presenting-only-what-changed-sdk-1140) (`mp_client_present_damage`, `mp_present_rect`, `MP_PRESENT_PORTRAIT`) under MINPOCKET_1_12. The frame packet carries the rectangles and a portrait flag in fields older clients leave zero, so their frames stay whole landscape frames. UI stays 1.28.0-r3. Declare 1.14.0-r1 as the minimum for `mp_client_present_damage`.
 
 SDK 1.13.0-r1 (2026-12-04, T107) adds [still-image decoding](#decoding-still-images-sdk-1130) (`mp_media_decode_*`, `mp_media_jpeg_size`) under MINPOCKET_1_11. It ships with UI 1.28.0-r1, which adds the [gallery components](#gallery-image-grid-and-viewer-ui-1280-r1) under MINPOCKET_UI_1_19. Declare 1.13.0-r1 and 1.28.0-r1 as the minimums for them. UI 1.28.0-r2 makes the image viewer's caption and legend strips nearly opaque so a screenshot's own text does not show through them (no API change). UI 1.28.0-r3 adds the [`fit_rows` scrolling list](SCENES.md) scene option for collections (fixed-height rows, as many as fit above a footer); layouts that use it need 1.28.0-r3 or later, older libraries reject them.
 

@@ -18,6 +18,17 @@ struct mp1_frame {
     uint32_t *pixels;
 };
 
+/* A system surface on its own display plane (mp1_display_overlay_show). */
+enum { MP1_OVERLAYS = 2, MP1_OVERLAY_VOLUME = 0 };
+enum mp1_overlay_format { MP1_OVERLAY_OPAQUE = 0, MP1_OVERLAY_ALPHA = 1 };
+struct mp1_overlay {
+    int fd;                      /* the DRM file that owns the buffers and the plane state; -1 when unbound */
+    uint32_t plane, props[10];
+    struct mp1_frame frame[2];
+    unsigned front, retries, width, height, format;
+    int visible, legacy, painted;
+};
+
 struct mp1_display {
     struct mp1_flip_submit *submit_worker;
     int fd;
@@ -31,7 +42,7 @@ struct mp1_display {
     int monotonic_timestamps;
     unsigned pacing_fps;
     uint64_t presented_ns, deferred_flip_ns;
-    int game_fd, game_active, game_overlay_visible;
+    int game_fd, game_active;
     /* The game lost the display, but its last frame stays on screen until the launcher presents a new frame
      * (the next mp1_display_flip sets the CRTC). Showing the old front buffer would flash a stale launcher frame. */
     int show_pending;
@@ -43,10 +54,8 @@ struct mp1_display {
     unsigned game_frame_serial;
     int game_volume_fd, game_volume_percent;
     struct mp_direct_volume *game_volume;
-    uint32_t game_overlay_plane, game_overlay_props[10];
-    struct mp1_frame game_overlay[2];
-    unsigned game_overlay_front, game_overlay_retries;
-    int game_overlay_legacy;
+    struct mp1_overlay overlay[MP1_OVERLAYS];
+    int overlay_volume; /* volume + 1 painted on the MP1_OVERLAY_VOLUME plane, 0 when none */
     struct mp1_display_profile profile;
 };
 
@@ -69,6 +78,20 @@ int mp1_display_game_dma(struct mp1_display *display, unsigned *pitch, unsigned 
 int mp1_display_game_focus(struct mp1_display *display, int focused);
 void mp1_display_drop_game_frame(struct mp1_display *display);
 void mp1_display_close_game(struct mp1_display *display);
+/* Shows a system surface (a toast, a HUD, the volume indicator) on its own overlay plane over whatever is on screen,
+ * Home, an app or a game, without touching the frame below. slot < MP1_OVERLAYS; each slot holds its own plane.
+ * x, y, width and height are landscape screen coordinates; the part outside the screen is cropped. paint draws the
+ * whole width x height surface upright; the buffer is stored portrait for the panel and starts cleared to 0.
+ * MP1_OVERLAY_OPAQUE shows the pixels as XRGB, MP1_OVERLAY_ALPHA as premultiplied ARGB. A NULL paint moves the last
+ * picture (same size and format) without repainting. Returns 0 when the plane took the update; -1 when it must be
+ * retried a little later (a flip is pending) or no plane is free, in which case the caller draws the surface into its
+ * own frame instead. Surfaces are hidden when the display moves between the launcher and a game; show them again. */
+int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, int y, unsigned width,
+                             unsigned height, unsigned format, void (*paint)(const struct mp_font_surface *, void *),
+                             void *context);
+/* Hides the slot's surface; 0 when it is hidden (or was not shown), -1 to retry later. */
+int mp1_display_overlay_hide(struct mp1_display *display, unsigned slot);
+int mp1_display_overlay_visible(const struct mp1_display *display, unsigned slot);
 int mp1_display_volume(struct mp1_display *display, int y, int volume,
                        void (*paint)(const struct mp_font_surface *, int, int, int));
 

@@ -94,3 +94,4 @@ MINPOCKET_1_8 mp_worker_job_fd
 MINPOCKET_1_8 mp_worker_job_poll
 MINPOCKET_1_8 mp_worker_job_progress
 MINPOCKET_1_9 mp_media_jpeg_start_dmabuf
+MINPOCKET_1_12 mp_client_present_damage
