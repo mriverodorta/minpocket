@@ -10,6 +10,9 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef MADV_POPULATE_WRITE
+#define MADV_POPULATE_WRITE 23 /* Linux 5.14 */
+#endif
 uint64_t mp_transport_now_ms(void)
 {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static int send_packet(struct mp_transport *app,struct mp_packet *p,size_t bytes)
@@ -102,7 +105,12 @@ int mp_transport_present_frame(struct mp_transport *app,unsigned flags,const str
  struct mp_packet p={.type=MP_APP_FRAME,.a=app->buffer,.b=(int32_t)flags,.c=(flags&MP_FRAME_DAMAGE)?count:0,.serial=++app->serial};
  if(flags&MP_FRAME_DAMAGE)memcpy(p.text,rects,(size_t)count*sizeof *rects);
  if(send_packet(app,&p,MP_PACKET_HEADER))return -1;
- app->frame_pending=1;app->buffer^=1;return 0;
+ app->frame_pending=1;app->buffer^=1;
+ /* The first write to each fresh 2.7 MB buffer page-faults it in (~3.5 ms on the MP1), which landed on the first
+  * animation frame. After the first present, while the system shows that frame, fault the other buffer in at once.
+  * Best effort: an older kernel without MADV_POPULATE_WRITE leaves it to the first write, as before. */
+ if(!app->populated&&app->surface){app->populated=1;(void)madvise(app->surface->pixels[app->buffer],sizeof app->surface->pixels[0],MADV_POPULATE_WRITE);}
+ return 0;
 }
 int mp_transport_tray(struct mp_transport *app,int icon,int percent,const char *label)
 {struct mp_packet p={.type=MP_APP_PROGRESS,.a=percent,.b=icon};snprintf(p.text,sizeof p.text,"%s",label?label:"");return send_packet(app,&p,MP_PACKET_HEADER);}

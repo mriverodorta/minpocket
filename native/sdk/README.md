@@ -73,6 +73,8 @@ The surface is 960×720 logical pixels, row-major, with a 960-pixel stride. Each
 4. Submit with `mp_client_present`.
 5. Wait for a frame acknowledgement before reusing shared storage.
 
+The two surface buffers are shared memory that is mapped on the first write. The first present draws into a fresh buffer; from SDK 1.14.0-r2 the client then faults the other buffer in while it waits for the acknowledgement, so later frames start on resident memory.
+
 ### Presenting only what changed (SDK 1.14.0)
 
 `mp_client_present_damage(c, rects, count, flags)` presents like `mp_client_present` and also says which rectangles
@@ -765,6 +767,8 @@ SDK 1.12.0-r1 (2026-12-04, T113/T114) adds [dmabuf video frames](#media-video-pl
 UI 1.28.0-r4 (2026-12-05, T129) fixes settings sliders whose minimum is not zero: the track fills from the minimum, so the lowest value shows an empty track, and the slider dialog shows the same percentage as the row. Sliders that start at zero are unchanged. No API change.
 
 SDK 1.14.0-r1 (2026-12-05, T124 phase 3) adds [damage-aware presents](#presenting-only-what-changed-sdk-1140) (`mp_client_present_damage`, `mp_present_rect`, `MP_PRESENT_PORTRAIT`) under MINPOCKET_1_12. The frame packet carries the rectangles and a portrait flag in fields older clients leave zero, so their frames stay whole landscape frames. UI stays 1.28.0-r3. Declare 1.14.0-r1 as the minimum for `mp_client_present_damage`.
+
+SDK 1.14.0-r2 (2026-12-05, T124 phase 3) faults the second surface buffer in right after an app's first present, while the system shows that frame, so the first animation frame no longer pays about 3.5 ms of page faults for a fresh buffer on the MP1. No API change; apps need no new minimum.
 
 SDK 1.13.0-r1 (2026-12-04, T107) adds [still-image decoding](#decoding-still-images-sdk-1130) (`mp_media_decode_*`, `mp_media_jpeg_size`) under MINPOCKET_1_11. It ships with UI 1.28.0-r1, which adds the [gallery components](#gallery-image-grid-and-viewer-ui-1280-r1) under MINPOCKET_UI_1_19. Declare 1.13.0-r1 and 1.28.0-r1 as the minimums for them. UI 1.28.0-r2 makes the image viewer's caption and legend strips nearly opaque so a screenshot's own text does not show through them (no API change). UI 1.28.0-r3 adds the [`fit_rows` scrolling list](SCENES.md) scene option for collections (fixed-height rows, as many as fit above a footer); layouts that use it need 1.28.0-r3 or later, older libraries reject them.
 

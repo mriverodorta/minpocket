@@ -4,7 +4,7 @@
 #include "../session/protocol.h"
 struct mp_transport {
  int fd,foreground,buffer,frame_pending,received_fd;
- unsigned serial;
+ unsigned serial,populated; /* SDK 1.14.0-r2: the second surface buffer was faulted in after the first present */
  uint64_t next_heartbeat;
  struct mp_app_surface *surface;
  unsigned system_size;

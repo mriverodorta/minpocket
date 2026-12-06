@@ -46,7 +46,13 @@ int main(void)
   assert(mp_client_system_data(c,text,sizeof text)==0);
   assert(!mp_client_home(c));mp_client_close(c);_exit(0);
  }
- close(pair[1]);close(channel);close(buffer);receive(pair[0],MP_APP_HELLO);send_event(pair[0],MP_APP_FOCUS,1,0);struct mp_packet p=receive(pair[0],MP_APP_FRAME);assert(memory->pixels[0][0]==0x7dcfff&&memory->pixels[0][2]==0x24283b&&memory->pixels[0][MP_APP_PIXELS-1]==0x24283b);send_event(pair[0],MP_APP_ACK,0,p.serial);
+ close(pair[1]);close(channel);close(buffer);receive(pair[0],MP_APP_HELLO);send_event(pair[0],MP_APP_FOCUS,1,0);struct mp_packet p=receive(pair[0],MP_APP_FRAME);
+ /* SDK 1.14.0-r2: after its first present the client faults the other buffer in while it waits for the ack, so
+  * the first animation frame does not pay for it. The memfd's pages become resident without the app writing. */
+ {long page=sysconf(_SC_PAGESIZE);size_t pages=(sizeof memory->pixels[1]+(size_t)page-1)/(size_t)page;unsigned char *resident=malloc(pages);assert(resident);size_t in=0;
+  for(int tries=0;tries<200&&in<pages;tries++){if(tries)usleep(5000);assert(!mincore(memory->pixels[1],sizeof memory->pixels[1],resident));in=0;for(size_t i=0;i<pages;i++)in+=resident[i]&1;}
+  assert(in==pages);free(resident);}
+ assert(memory->pixels[0][0]==0x7dcfff&&memory->pixels[0][2]==0x24283b&&memory->pixels[0][MP_APP_PIXELS-1]==0x24283b);send_event(pair[0],MP_APP_ACK,0,p.serial);
  /* Damage: the empty rectangle is dropped; nine are merged into one bounding box; none means the whole frame. */
  p=receive(pair[0],MP_APP_FRAME);assert(p.a==1&&p.b==(MP_FRAME_PORTRAIT|MP_FRAME_DAMAGE)&&p.c==1);
  {struct mp_frame_rect r;memcpy(&r,p.text,sizeof r);assert(r.x==10&&r.y==20&&r.width==30&&r.height==40);}send_event(pair[0],MP_APP_ACK,0,p.serial);
