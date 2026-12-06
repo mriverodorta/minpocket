@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #include "../../session/protocol.h"
 #include "../../session/direct-volume.h"
+#include "../../session/direct-present.h"
 #include "../../library-paths.h"
 #include "../../system-image.h"
 #include "../../app-policy.h"
@@ -205,7 +206,8 @@ static void run_app(const char *id,const char *rom,const char *resume,const char
   int seals=fcntl(MP_DIRECT_VOLUME_FD,F_GET_SEALS);
   const int size_seals=F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL;
   if(seals>=0&&(seals&size_seals)==size_seals&&!fstat(MP_DIRECT_VOLUME_FD,&panel)&&
-     S_ISREG(panel.st_mode)&&panel.st_size==(off_t)sizeof(struct mp_direct_volume)){
+     S_ISREG(panel.st_mode)&&(panel.st_size==(off_t)sizeof(struct mp_direct_volume)||
+     panel.st_size==(off_t)MP_DIRECT_AV_SIZE)){
    direct_volume=1;
    append_env(env,&n,"MP_DIRECT_VOLUME_FD","7");
   }

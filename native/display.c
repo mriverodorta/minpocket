@@ -254,6 +254,8 @@ static FILE *kms_profile_log(void)
     return fopen("/run/minpocket-kms-profile","a");
 }
 #include "display-submit.inc"
+#include "session/direct-present.h"
+#include "display-present.inc"
 
 /* Borrow one CLOEXEC export per launcher buffer. Do not create a new GEM
  * reference with GETFB on every frame. The display owns both buffers until exit. */
@@ -360,7 +362,7 @@ static int open_game_volume(struct mp1_display *display)
     if (fd < 0)
         return -1;
 
-    size_t size = sizeof(struct mp_direct_volume);
+    size_t size = MP_DIRECT_AV_SIZE; /* the volume panel, then the present mailbox */
     if (ftruncate(fd, size) || fcntl(fd, F_ADD_SEALS,
                                      F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
         close(fd);
@@ -386,6 +388,8 @@ int mp1_display_open_game(struct mp1_display *display, int *volume_fd)
     display->game_fd = open(path, O_RDWR | O_CLOEXEC);
     if (display->game_fd >= 0)
         *volume_fd = display->game_volume_fd = open_game_volume(display);
+    if (display->game_fd >= 0 && display->game_volume)
+        present_start(display, display->game_volume);
     return display->game_fd;
 }
 
@@ -412,6 +416,14 @@ static int game_focus(struct mp1_display *display, int focused, int keep_frame)
         return 0;
     if (display->game_fd < 0)
         return -1;
+    if (display->present) { /* a staged surface belonged to the other owner's screen */
+        struct mp1_present *p = display->present;
+        pthread_mutex_lock(&p->mutex);
+        if (p->staged && !p->show)
+            display->overlay[p->slot].visible = 1; /* still on screen: hide_overlays below takes it down */
+        p->staged = 0;
+        pthread_mutex_unlock(&p->mutex);
+    }
     if (focused) {
         if (display->flip_pending && !mp1_display_wait_refresh(display))
             mp1_display_dispatch(display);
@@ -523,13 +535,14 @@ void mp1_display_close_game(struct mp1_display *display)
         display->show_pending = 0;
         mp1_display_show(display);
     }
+    present_stop(display);
     for (unsigned i = 0; i < MP1_OVERLAYS; ++i)
         if (display->overlay[i].fd == display->game_fd)
             release_overlay(&display->overlay[i]);
     close(display->game_fd);
     display->game_fd = -1;
     if (display->game_volume) {
-        munmap(display->game_volume, sizeof *display->game_volume);
+        munmap(display->game_volume, MP_DIRECT_AV_SIZE);
         close(display->game_volume_fd);
         display->game_volume = NULL;
         display->game_volume_fd = -1;
@@ -543,7 +556,7 @@ void mp1_display_close_game(struct mp1_display *display)
 /* Overlay planes (system surfaces). The plane state and the buffers belong to the DRM file that is master: the
  * launcher's own file while Home or an app is shown, the game's file while a game owns the display. */
 static int overlay_plane_properties(int fd, const drmModePlane *plane, unsigned crtc_index, uint32_t format,
-                                    uint32_t properties[10])
+                                    uint32_t properties[MP1_PLANE_PROPS])
 {
     if (!(plane->possible_crtcs & (1u << crtc_index)) || plane->crtc_id)
         return 0;
@@ -554,8 +567,8 @@ static int overlay_plane_properties(int fd, const drmModePlane *plane, unsigned 
         return 0;
     drmModeObjectProperties *props = drmModeObjectGetProperties(fd, plane->plane_id, DRM_MODE_OBJECT_PLANE);
     const char *names[] = {"FB_ID", "CRTC_ID", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
-                           "SRC_X", "SRC_Y", "SRC_W", "SRC_H"};
-    memset(properties, 0, 10 * sizeof *properties);
+                           "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "alpha"};
+    memset(properties, 0, MP1_PLANE_PROPS * sizeof *properties);
     int overlay = 0, linear = 1;
     for (i = 0; props && i < props->count_props; ++i) {
         drmModePropertyRes *prop = drmModeGetProperty(fd, props->props[i]);
@@ -573,7 +586,7 @@ static int overlay_plane_properties(int fd, const drmModePlane *plane, unsigned 
                     drmModeFreePropertyBlob(blob);
                 }
             }
-            for (unsigned j = 0; j < 10; ++j)
+            for (unsigned j = 0; j < MP1_PLANE_PROPS; ++j)
                 if (!strcmp(prop->name, names[j]))
                     properties[j] = prop->prop_id;
         }
@@ -583,7 +596,7 @@ static int overlay_plane_properties(int fd, const drmModePlane *plane, unsigned 
     return overlay && linear;
 }
 
-static int set_overlay_plane(const struct mp1_overlay *overlay, uint32_t plane, const uint64_t values[10],
+static int set_overlay_plane(const struct mp1_overlay *overlay, uint32_t plane, const uint64_t values[MP1_PLANE_PROPS],
                              uint32_t flags)
 {
     if (overlay->legacy)
@@ -593,8 +606,8 @@ static int set_overlay_plane(const struct mp1_overlay *overlay, uint32_t plane, 
     if (!request)
         return -1;
     int result = 0;
-    for (unsigned i = 0; i < 10 && !result; ++i)
-        if (!overlay->props[i] || drmModeAtomicAddProperty(request, plane, overlay->props[i], values[i]) < 0)
+    for (unsigned i = 0; i < MP1_PLANE_PROPS && !result; ++i) /* alpha is optional */
+        if (!overlay->props[i] ? i != MP1_PLANE_ALPHA : drmModeAtomicAddProperty(request, plane, overlay->props[i], values[i]) < 0)
             result = -1;
     if (!result)
         result = drmModeAtomicCommit(overlay->fd, request, flags, NULL);
@@ -604,7 +617,7 @@ static int set_overlay_plane(const struct mp1_overlay *overlay, uint32_t plane, 
 
 static int hide_overlay(struct mp1_overlay *overlay, uint32_t flags)
 {
-    if (overlay->visible && !set_overlay_plane(overlay, overlay->plane, (const uint64_t[10]){0}, flags))
+    if (overlay->visible && !set_overlay_plane(overlay, overlay->plane, (const uint64_t[MP1_PLANE_PROPS]){0}, flags))
         overlay->visible = 0;
     return overlay->visible ? -1 : 0;
 }
@@ -663,16 +676,103 @@ int mp1_display_overlay_visible(const struct mp1_display *display, unsigned slot
     return slot < MP1_OVERLAYS && display->overlay[slot].visible;
 }
 
+/* While the game presents through the mailbox, a hide is staged for its next frame. Mutex held. */
+static int present_overlay_hide(struct mp1_display *display, unsigned slot)
+{
+    struct mp1_present *p = display->present;
+    struct mp1_overlay *overlay = &display->overlay[slot];
+    if (p->staged && p->slot == slot && p->show && !overlay->visible)
+        p->staged = 0; /* never shown */
+    if (!overlay->visible)
+        return 0;
+    if (!overlay->plane)
+        return overlay->visible = 0, 0;
+    p->staged = 1, p->show = 0, p->slot = slot, p->plane = overlay->plane, p->staged_failures = 0;
+    memcpy(p->props, overlay->props, sizeof p->props);
+    memset(p->values, 0, sizeof p->values);
+    overlay->visible = 0;
+    return 0;
+}
+
+static int overlay_hide(struct mp1_display *display, unsigned slot) /* present mutex held, if any */
+{
+    struct mp1_present *p = display->present;
+    if (p && present_active(display))
+        return present_overlay_hide(display, slot);
+    if (p && p->staged && p->slot == slot)
+        p->staged = 0;
+    return hide_overlay(&display->overlay[slot], DRM_MODE_ATOMIC_NONBLOCK);
+}
+
 int mp1_display_overlay_hide(struct mp1_display *display, unsigned slot)
 {
     if (slot >= MP1_OVERLAYS)
         return -1;
-    return hide_overlay(&display->overlay[slot], DRM_MODE_ATOMIC_NONBLOCK);
+    struct mp1_present *p = display->present;
+    if (p)
+        pthread_mutex_lock(&p->mutex);
+    int result = overlay_hide(display, slot);
+    if (p)
+        pthread_mutex_unlock(&p->mutex);
+    return result;
 }
 
+static int overlay_show(struct mp1_display *display, unsigned slot, int x, int y, unsigned width, unsigned height,
+                        unsigned format, void (*paint)(const struct mp_font_surface *, void *), void *context);
 int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, int y, unsigned width,
                              unsigned height, unsigned format, void (*paint)(const struct mp_font_surface *, void *),
                              void *context)
+{
+    struct mp1_present *p = display->present;
+    if (!p)
+        return overlay_show(display, slot, x, y, width, height, format, paint, context);
+    pthread_mutex_lock(&p->mutex);
+    int result = overlay_show(display, slot, x, y, width, height, format, paint, context);
+    pthread_mutex_unlock(&p->mutex);
+    return result;
+}
+
+/* Stages a painted or moved surface for the game's next frame; picks a free plane without committing. Mutex held. */
+static int present_overlay_stage(struct mp1_display *display, unsigned slot, unsigned buffer, const uint64_t values[MP1_PLANE_PROPS],
+                                 uint32_t format_code, unsigned width, unsigned height)
+{
+    struct mp1_present *p = display->present;
+    struct mp1_overlay *overlay = &display->overlay[slot];
+    for (unsigned i = 0; overlay->plane && i < MP1_OVERLAYS; ++i)
+        if (i != slot && display->overlay[i].visible && display->overlay[i].plane == overlay->plane)
+            overlay->plane = 0;
+    if (!overlay->plane) {
+        drmModePlaneRes *planes = drmModeGetPlaneResources(overlay->fd);
+        for (unsigned i = 0; planes && i < planes->count_planes && !overlay->plane; ++i) {
+            uint32_t id = planes->planes[i];
+            int used = 0;
+            for (unsigned j = 0; j < MP1_OVERLAYS; ++j)
+                used |= j != slot && display->overlay[j].visible && display->overlay[j].plane == id;
+            drmModePlane *plane = used ? NULL : drmModeGetPlane(overlay->fd, id);
+            if (plane && overlay_plane_properties(overlay->fd, plane, display->crtc_index, format_code,
+                                                  overlay->props))
+                overlay->plane = id;
+            drmModeFreePlane(plane);
+        }
+        drmModeFreePlaneResources(planes);
+        if (!overlay->plane)
+            return -1;
+        for (unsigned j = 0; j < MP1_OVERLAYS; ++j)
+            if (j != slot && display->overlay[j].plane == overlay->plane)
+                display->overlay[j].plane = 0;
+    }
+    p->staged = 1, p->show = 1, p->slot = slot, p->buffer = buffer, p->plane = overlay->plane, p->staged_failures = 0;
+    memcpy(p->props, overlay->props, sizeof p->props);
+    memcpy(p->values, values, sizeof p->values);
+    overlay->visible = 1;
+    overlay->painted = 1;
+    overlay->retries = 0;
+    overlay->shown_width = width, overlay->shown_height = height;
+    return 0;
+}
+
+static int overlay_show(struct mp1_display *display, unsigned slot, int x, int y, unsigned width, unsigned height,
+                        unsigned format, void (*paint)(const struct mp_font_surface *, void *), void *context)
 {
     if (slot >= MP1_OVERLAYS || !width || !height || width > MP1_WIDTH || height > MP1_HEIGHT || format > 1)
         return -1;
@@ -685,7 +785,7 @@ int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, 
     int x1 = x + (int)width > MP1_WIDTH ? MP1_WIDTH - x : (int)width;
     int y1 = y + (int)height > MP1_HEIGHT ? MP1_HEIGHT - y : (int)height;
     if (x1 <= x0 || y1 <= y0)
-        return mp1_display_overlay_hide(display, slot);
+        return overlay_hide(display, slot);
     if (overlay->fd != fd) {
         if (overlay->fd >= 0 && overlay->fd != display->fd && overlay->fd != display->game_fd)
             *overlay = (struct mp1_overlay){ .fd = -1 }; /* its file is gone, and the buffers with it */
@@ -696,28 +796,47 @@ int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, 
         overlay->fd = fd;
         overlay->legacy = drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0;
     }
-    if (overlay->width != width || overlay->height != height || overlay->format != format) {
+    /* The buffers have room to spare (64 px steps, never shrinking while the format stays): a surface that changes
+     * size, such as the Hud sliding in, is drawn into the same buffers and shown through a smaller crop. Only a
+     * surface that outgrows them hides the plane (a blocking commit) and reallocates; doing that on every size
+     * change cost a game frame per update and flickered over games (T124 M7). */
+    unsigned room_w = (width + 63u) & ~63u, room_h = (height + 63u) & ~63u;
+    room_w = room_w > MP1_WIDTH ? MP1_WIDTH : room_w;
+    room_h = room_h > MP1_HEIGHT ? MP1_HEIGHT : room_h;
+    if (overlay->width < width || overlay->height < height || overlay->format != format) {
         if (hide_overlay(overlay, 0))
             return -1;
+        if (display->present && display->present->staged && display->present->slot == slot)
+            display->present->staged = 0; /* its buffers go away */
         struct mp1_overlay kept = *overlay;
         release_overlay(overlay);
         overlay->fd = kept.fd;
         overlay->legacy = kept.legacy;
-        if (kept.format == format) { /* the plane was chosen for this format; keep it */
+        if (kept.format == format) { /* the plane was chosen for this format; keep it and the larger side */
             overlay->plane = kept.plane;
             memcpy(overlay->props, kept.props, sizeof kept.props);
+            room_w = kept.width > room_w ? kept.width : room_w;
+            room_h = kept.height > room_h ? kept.height : room_h;
         }
-        overlay->width = width, overlay->height = height, overlay->format = format;
+        overlay->width = room_w, overlay->height = room_h, overlay->format = format;
     }
-    if (!paint && !overlay->painted)
+    if (!paint && (!overlay->painted || overlay->shown_width != width || overlay->shown_height != height))
         return -1;
     /* A nonblocking plane update on the launcher's CRTC would collide with its pending flip. */
     if (!display->game_active && display->flip_pending)
         return -1;
+    struct mp1_present *present = present_active(display) ? display->present : NULL;
     unsigned back = paint ? overlay->front ^ 1 : overlay->front;
+    if (present) {
+        if (present->staged && present->slot == slot && present->show)
+            back = present->buffer; /* not on screen yet: draw into it again */
+        else if (paint && mp1_boot_ns() - present->taken_ns < 20000000ull)
+            return -1; /* the other buffer may still be scanned out until the last commit's refresh */
+    } else if (display->present && display->present->staged && display->present->slot == slot)
+        display->present->staged = 0; /* committed directly from here on */
     struct mp1_frame *frame = &overlay->frame[back];
     /* The buffer is portrait: landscape column x is buffer row width - 1 - x, landscape row y is buffer column y. */
-    if (!frame->fb && create_overlay_frame(fd, frame, height, width, format))
+    if (!frame->fb && create_overlay_frame(fd, frame, overlay->height, overlay->width, format))
         return -1;
     if (paint) {
         memset(frame->pixels, 0, (size_t)frame->pitch * width);
@@ -732,9 +851,11 @@ int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, 
     const uint64_t values[] = {
         frame->fb, display->crtc, (unsigned)(y + y0), (unsigned)(MP1_WIDTH - x - x1), visible_w, visible_h,
         (uint64_t)y0 << 16, (uint64_t)(width - (unsigned)x1) << 16, (uint64_t)visible_w << 16,
-        (uint64_t)visible_h << 16
+        (uint64_t)visible_h << 16, MP1_ALPHA_OPAQUE
     };
     uint32_t format_code = format == MP1_OVERLAY_ALPHA ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888;
+    if (present) /* staged for the game's next frame */
+        return present_overlay_stage(display, slot, back, values, format_code, width, height);
     int result = -1, tried = 0;
     /* A hidden slot keeps its plane only until a visible slot needs it: the MP1 has one overlay plane that takes
      * linear buffers (the other overlay window accepts AFBC only). */
@@ -777,6 +898,7 @@ int mp1_display_overlay_show(struct mp1_display *display, unsigned slot, int x, 
         overlay->visible = 1;
         overlay->painted = 1;
         overlay->retries = 0;
+        overlay->shown_width = width, overlay->shown_height = height;
     } else if (tried && !overlay->legacy && ++overlay->retries >= 8) { /* not when every plane was taken */
         /* Some Rockchip plane assignments only accept the legacy update ioctl
          * while RetroArch presents through the legacy page-flip interface. */
@@ -837,4 +959,98 @@ int mp1_display_volume(struct mp1_display *display, int y, int volume,
     if (!result)
         display->overlay_volume = volume + 1;
     return result;
+}
+
+/* Hardware fade (T124). The picture lives on MP1_OVERLAY_FADE: one opaque full-screen buffer in the launcher's file,
+ * on the one overlay plane that takes linear buffers, so it needs every other slot hidden. */
+uint32_t *mp1_display_fade_buffer(struct mp1_display *display, unsigned *pitch)
+{
+    struct mp1_overlay *overlay = &display->overlay[MP1_OVERLAY_FADE];
+    if (display->game_active || display->fd < 0 || display->flip_pending ||
+        (display->present && present_active(display)))
+        return NULL;
+    for (unsigned i = 0; i < MP1_OVERLAYS; ++i)
+        if (display->overlay[i].visible)
+            return NULL;
+    if (overlay->fd >= 0 && overlay->fd != display->fd) {
+        if (overlay->fd == display->game_fd)
+            release_overlay(overlay);
+        else
+            *overlay = (struct mp1_overlay){ .fd = -1 }; /* its file is gone, and the buffers with it */
+    }
+    overlay->fd = display->fd;
+    if (drmSetClientCap(display->fd, DRM_CLIENT_CAP_ATOMIC, 1))
+        return NULL;
+    overlay->legacy = 0;
+    /* A free plane that shows XRGB8888 linear on this CRTC and has an alpha property. */
+    overlay->plane = 0;
+    drmModePlaneRes *planes = drmModeGetPlaneResources(display->fd);
+    for (unsigned i = 0; planes && i < planes->count_planes && !overlay->plane; ++i) {
+        drmModePlane *plane = drmModeGetPlane(display->fd, planes->planes[i]);
+        if (plane && overlay_plane_properties(display->fd, plane, display->crtc_index, DRM_FORMAT_XRGB8888,
+                                              overlay->props) && overlay->props[MP1_PLANE_ALPHA])
+            overlay->plane = planes->planes[i];
+        drmModeFreePlane(plane);
+    }
+    drmModeFreePlaneResources(planes);
+    struct mp1_frame *frame = &overlay->frame[0];
+    if (!overlay->plane || (!frame->fb && create_frame(display->fd, frame, MP1_HEIGHT, MP1_WIDTH, NULL)))
+        return NULL;
+    *pitch = frame->pitch;
+    return frame->pixels;
+}
+
+int mp1_display_fade_show(struct mp1_display *display)
+{
+    struct mp1_overlay *overlay = &display->overlay[MP1_OVERLAY_FADE];
+    struct mp1_frame *frame = &overlay->frame[0];
+    if (!overlay->plane || !frame->fb || overlay->fd != display->fd || display->game_active || display->flip_pending)
+        return -1;
+    const uint64_t values[MP1_PLANE_PROPS] = {
+        frame->fb, display->crtc, 0, 0, MP1_HEIGHT, MP1_WIDTH,
+        0, 0, (uint64_t)MP1_HEIGHT << 16, (uint64_t)MP1_WIDTH << 16, MP1_ALPHA_OPAQUE
+    };
+    /* Blocking: the picture is on screen before the caller presents the frame that goes below it. */
+    if (set_overlay_plane(overlay, overlay->plane, values, 0))
+        return -1;
+    overlay->front = 0, overlay->visible = 1, overlay->painted = 1, overlay->retries = 0;
+    overlay->width = MP1_WIDTH, overlay->height = MP1_HEIGHT, overlay->format = MP1_OVERLAY_OPAQUE;
+    overlay->shown_width = MP1_WIDTH, overlay->shown_height = MP1_HEIGHT;
+    return 0;
+}
+
+int mp1_display_fade_alpha(struct mp1_display *display, unsigned alpha)
+{
+    struct mp1_overlay *overlay = &display->overlay[MP1_OVERLAY_FADE];
+    if (!overlay->visible || overlay->fd != display->fd || display->game_active)
+        return -1;
+    if (display->flip_pending) /* a nonblocking commit on the same CRTC would be refused */
+        return -1;
+    drmModeAtomicReq *request = drmModeAtomicAlloc();
+    if (!request)
+        return -1;
+    int result = drmModeAtomicAddProperty(request, overlay->plane, overlay->props[MP1_PLANE_ALPHA],
+                                          alpha > MP1_ALPHA_OPAQUE ? MP1_ALPHA_OPAQUE : alpha) < 0 ? -1 :
+                 drmModeAtomicCommit(display->fd, request, DRM_MODE_ATOMIC_NONBLOCK, NULL);
+    drmModeAtomicFree(request);
+    return result ? -1 : 0;
+}
+
+void mp1_display_fade_end(struct mp1_display *display)
+{
+    struct mp1_overlay *overlay = &display->overlay[MP1_OVERLAY_FADE];
+    if (overlay->fd < 0)
+        return;
+    if (overlay->fd == display->fd && !display->game_active)
+        hide_overlay(overlay, 0);
+    overlay->visible = 0; /* when the game owns the display, focusing it already took the plane down */
+    if (overlay->fd == display->fd || overlay->fd == display->game_fd)
+        release_overlay(overlay);
+    else
+        *overlay = (struct mp1_overlay){ .fd = -1 };
+}
+
+int mp1_display_fade_active(const struct mp1_display *display)
+{
+    return display->overlay[MP1_OVERLAY_FADE].visible;
 }

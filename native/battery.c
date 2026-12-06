@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _GNU_SOURCE
 #include "battery.h"
+#include "battery-policy.h"
 #include "battery-native30-art.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -273,6 +275,29 @@ finish:
     return done;
 }
 
+/* T131: read every pending kernel log record; count power-bus failures (see mp_battery_bus_error_record). */
+static int scan_kernel_log(int kmsg, unsigned *errors, int *boot_error)
+{
+    int seen = 0;
+    char record[1024];
+    for (;;) {
+        ssize_t size = read(kmsg, record, sizeof record - 1);
+        if (size < 0) {
+            if (errno == EPIPE || errno == EINTR) continue; /* records overwritten: keep going */
+            break;
+        }
+        if (size == 0) break;
+        record[size] = 0;
+        uint64_t stamp_us = 0;
+        if (mp_battery_bus_error_record(record, &stamp_us)) {
+            ++*errors;
+            seen = 1;
+            if (stamp_us < (uint64_t)MP_BATTERY_BUS_BOOT_MS * 1000) *boot_error = 1;
+        }
+    }
+    return seen;
+}
+
 int mp_battery_monitor_start(int display_fd)
 {
     int pipe_fds[2];
@@ -300,8 +325,14 @@ int mp_battery_monitor_start(int display_fd)
     close(display_fd);
     int calibrated = 0;
     int minimum_uv = battery_number(battery_sysfs,"voltage_min_design");
+    int kmsg = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    unsigned bus_errors = 0;
+    int boot_bus_error = 0;
+    if (kmsg >= 0) scan_kernel_log(kmsg, &bus_errors, &boot_bus_error);
     for (;;) {
         struct mp_battery_sample sample = {
+            .bus_errors = bus_errors,
+            .boot_bus_error = boot_bus_error,
             .reading = mp_battery_read(battery_sysfs),
             .online = battery_number("/sys/class/power_supply/rk817-charger","online"),
             .voltage_uv = battery_number(battery_sysfs,"voltage_avg"),
@@ -315,8 +346,23 @@ int mp_battery_monitor_start(int display_fd)
             sample.at_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
         if (write(pipe_fds[1], &sample, sizeof sample) < 0 && errno != EAGAIN && errno != EINTR)
             _exit(0);
-        struct timespec remaining = {.tv_sec = 2};
-        while (nanosleep(&remaining, &remaining) && errno == EINTR) {
+        /* Wait two seconds, but report a power-bus failure the moment the kernel logs it. */
+        uint64_t due = sample.at_ms + 2000;
+        for (;;) {
+            struct timespec stamp;
+            clock_gettime(CLOCK_BOOTTIME, &stamp);
+            uint64_t now_ms = (uint64_t)stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000;
+            if (now_ms >= due) break;
+            struct pollfd log = {kmsg, POLLIN, 0};
+            if (kmsg < 0) {
+                struct timespec remaining = {.tv_sec = (time_t)((due - now_ms) / 1000),
+                                             .tv_nsec = (long)((due - now_ms) % 1000) * 1000000};
+                while (nanosleep(&remaining, &remaining) && errno == EINTR) {
+                }
+                break;
+            }
+            if (poll(&log, 1, (int)(due - now_ms)) > 0 && scan_kernel_log(kmsg, &bus_errors, &boot_bus_error))
+                break;
         }
     }
 }

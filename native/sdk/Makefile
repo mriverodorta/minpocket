@@ -13,7 +13,7 @@ KEYBOARD_HEADERS += $(SDK)/include/minpocket-keyboard.h $(NATIVE)/font.h $(NATIV
 	$(NATIVE)/button-prompts.h $(NATIVE)/button-prompts-extended.h $(NATIVE)/pixelarticons-font.generated.h
 UI_HEADERS := $(NATIVE)/graphics/protocol.h $(SDK)/ui/document-private.h $(SDK)/include/minpocket-scene.h $(SDK)/ui/scene-internal.h $(SDK)/ui/scene-format.h $(SDK)/ui/scene-fade.h $(SDK)/include/minpocket-document.h $(SDK)/include/minpocket-theme.h $(SDK)/include/minpocket-clay.h $(SDK)/include/minpocket-appearance.h $(SDK)/include/minpocket-controllers.h $(SDK)/Makefile $(SDK)/include/minpocket-controls.h
 UI_HEADERS += $(SDK)/include/minpocket-gallery.h $(SDK)/include/minpocket-components.h $(SDK)/include/minpocket-layout.h $(SDK)/include/minpocket-motion.h $(NATIVE)/vendor/clay/clay.h
-UI_HEADERS += $(SDK)/include/minpocket-ui.h $(SDK)/include/minpocket-picker.h $(SDK)/include/minpocket.h $(SDK)/ui/internal.h $(SDK)/ui/directory.h $(SDK)/ui/action-dialog.h $(SDK)/ui/task-switcher.h \
+UI_HEADERS += $(SDK)/include/minpocket-ui.h $(SDK)/include/minpocket-picker.h $(SDK)/include/minpocket.h $(SDK)/ui/internal.h $(SDK)/ui/directory.h $(SDK)/ui/action-dialog.h $(SDK)/ui/task-switcher.h $(SDK)/ui/charging-screen.h \
 	$(NATIVE)/font.h $(NATIVE)/box-blur.h $(NATIVE)/text-wrap.h $(NATIVE)/pixel.h $(NATIVE)/pixel-span.h $(NATIVE)/library-paths.h
 .PHONY: all lua ui check-abi check-media check-ui check-components check-keyboard check-keyboard-shared check-keyboard-session clean
 all: $(OUT)/libminpocket.so.1 $(OUT)/libminpocket-ui.so.1 $(OUT)/hello $(OUT)/ui-example $(OUT)/task-switcher-example $(OUT)/workspace-example $(OUT)/theme-example $(OUT)/scene-example $(OUT)/startup-example $(OUT)/runtime-image-example $(OUT)/install-request-example $(OUT)/media-example $(OUT)/video-example $(OUT)/gallery-example
@@ -76,6 +76,16 @@ $(OUT)/test-components: $(SDK)/tests/components.c $(OUT)/libminpocket-ui.so.1
 	$(CC) $(CFLAGS) -Wall -Wextra -Werror -I$(SDK)/include $< -L$(OUT) -lminpocket-ui -Wl,-rpath,'$$ORIGIN' -o $@ $(LDFLAGS)
 check-components: $(OUT)/test-components
 	$(OUT)/test-components
+
+# Charging screen (UI 1.29.0-r1, T131).
+.PHONY: check-charging-screen
+$(OUT)/charging-screen-example: $(SDK)/examples/charging-screen.c $(OUT)/libminpocket-ui.so.1 $(OUT)/libminpocket.so.1
+	$(CC) $(CFLAGS) -Wall -Wextra -Werror -I$(SDK)/include $< -L$(OUT) -lminpocket-ui -lminpocket -Wl,-rpath,'$$ORIGIN' -o $@ $(LDFLAGS) -lm
+$(OUT)/test-charging-screen: $(SDK)/tests/charging-screen.c $(OUT)/libminpocket-ui.so.1 $(OUT)/libminpocket.so.1
+	$(CC) $(CFLAGS) -Wall -Wextra -Werror -I$(SDK)/include $< -L$(OUT) -lminpocket-ui -lminpocket -Wl,-rpath,'$$ORIGIN' -o $@ $(LDFLAGS) -lm
+check-charging-screen: $(OUT)/test-charging-screen $(OUT)/charging-screen-example
+	LD_LIBRARY_PATH=$(OUT) $(OUT)/test-charging-screen $(OUT)/charging-charging.ppm $(OUT)/charging-low.ppm
+	LD_LIBRARY_PATH=$(OUT) $(OUT)/charging-screen-example $(OUT)/charging-screen.ppm
 
 .PHONY: check-style
 $(OUT)/media-example: $(SDK)/examples/media.c $(OUT)/libminpocket.so.1

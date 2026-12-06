@@ -1,0 +1,6 @@
+config BR2_PACKAGE_MINPOCKET_UI2
+	bool "MinPocket UI 2 library"
+	help
+	  libminpocket-ui.so.2: the Clay component library for system
+	  overlays and applications. Built from the minpocketui source
+	  mounted by production/build.sh (MP1_UI2_SOURCE).

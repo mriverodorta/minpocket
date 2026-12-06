@@ -498,3 +498,8 @@ MINPOCKET_UI_1_19 {
   mp_ui_image_viewer_draw;
   mp_ui_image_viewer_key;
 } MINPOCKET_UI_1_18;
+
+MINPOCKET_UI_1_20 {
+ global:
+  mp_ui_charging_screen_draw;
+} MINPOCKET_UI_1_19;

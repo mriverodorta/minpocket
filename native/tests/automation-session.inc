@@ -31,6 +31,12 @@ static void automation_model_test(void)
  assert(!mp_automation_set_schedule(&a,"org.example.tool","30 3 * * *"));struct tm t={.tm_hour=3,.tm_min=30,.tm_mday=2,.tm_mon=11,.tm_wday=3};
  assert(mp_automation_due(&a.schedules[0],100,&t)&&!mp_automation_due(&a.schedules[0],100,&t));
  t.tm_min=31;assert(!mp_automation_due(&a.schedules[0],101,&t));
+ /* Clock set back: within 3 hours a passed minute does not run again; further back the schedule starts over. */
+ {const long long day=24*60,b=29000000;t.tm_min=30;                          /* minutes since 1970, as on the device */
+  assert(mp_automation_due(&a.schedules[0],b,&t));
+  assert(!mp_automation_due(&a.schedules[0],b-60,&t));                       /* back 1 hour: already ran */
+  assert(mp_automation_due(&a.schedules[0],b-11*day,&t)&&!mp_automation_due(&a.schedules[0],b-11*day,&t));
+  assert(mp_automation_due(&a.schedules[0],b-10*day,&t));}                   /* and daily again from there */
 }
 static void automation_flow_test(void)
 {

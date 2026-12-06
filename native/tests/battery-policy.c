@@ -181,8 +181,90 @@ static void configured_thresholds(void)
     }
 }
 
+/* T131: a bus-failure sample (voltage, charger state, cumulative bus error count). */
+static unsigned feed_bus(struct mp_battery_policy *policy, uint64_t at, int voltage, int online, unsigned errors,
+    enum mp_battery_state state)
+{
+    const struct mp_battery_sample sample = {
+        .reading = {50, state}, .online = online, .voltage_uv = voltage, .minimum_uv = 3400000,
+        .at_ms = at, .bus_errors = errors,
+    };
+    return mp_battery_policy_update(policy, &sample, at, 5);
+}
+
+static void bus_records(void)
+{
+    uint64_t us = 0;
+    /* Real records from the MP1 on 2026-12-06 (localdev/device-tests-20261206/t131). */
+    assert(mp_battery_bus_error_record("3,812,303944,-;rk817-codec rk817-codec.4.auto: error -6: Failed to initialize codec register 0x31", &us) && us == 303944);
+    assert(mp_battery_bus_error_record("3,900,1343291,-;rk8xx-i2c 0-0020: Failed to sync masks in f9", NULL));
+    assert(mp_battery_bus_error_record("4,901,314463,-;rk3x-i2c fdd40000.i2c: unexpected irq in STOP: 0x10", NULL));
+    assert(mp_battery_bus_error_record("3,902,765509958,-;cpu cpu0: Failed to set regulator voltages: -6", &us) && us == 765509958);
+    assert(mp_battery_bus_error_record("3,903,4414631,-;mali fde60000.gpu: Failed to set regulator voltages: -110", NULL));
+    /* Ordinary boot lines name the same devices without failing. */
+    assert(!mp_battery_bus_error_record("6,10,72254,-;/i2c@fdd40000/pmic@20: Fixed dependency cycle(s) with /i2c@fdd40000/pmic@20/regulators/BOOST", NULL));
+    assert(!mp_battery_bus_error_record("6,11,315106,-;rk817-charger rk817-charger.5.auto: MinPocket RK817 v4: counter 317340 uAh, saved soc 7516, fcc 4000 mAh, battery 3794640 uV, off_cnt 0", NULL));
+    assert(!mp_battery_bus_error_record("6,12,386295,-;rk808-rtc rk808-rtc.3.auto: registered as rtc0", NULL));
+    assert(!mp_battery_bus_error_record("6,13,121690,-;input: rk805 pwrkey as /devices/platform/fdd40000.i2c/i2c-0/0-0020/rk805-pwrkey.2.auto/input/input0", NULL));
+    assert(!mp_battery_bus_error_record("no separator", NULL));
+}
+
+static void bus_failure(void)
+{
+    struct mp_battery_policy policy = {0};
+    /* Errors already in the log when the launcher starts (boot window, or a restarted launcher) do not count. */
+    assert(feed_bus(&policy, 30000, 3700000, 0, 13, MP_BATTERY_DISCHARGING) == 0);
+    /* Two fresh errors: not yet. A third within ten seconds: shut down, warn once, and keep asking. */
+    assert(feed_bus(&policy, 32000, 3690000, 0, 15, MP_BATTERY_DISCHARGING) == 0);
+    assert(feed_bus(&policy, 34000, 3680000, 0, 16, MP_BATTERY_DISCHARGING) == (MP_BATTERY_SHUTDOWN | MP_BATTERY_WARN));
+    /* The gauge then freezes: the readings no longer matter, the shutdown request stays. */
+    assert(feed_bus(&policy, 36000, 3680000, 0, 16, MP_BATTERY_NOT_CHARGING) == MP_BATTERY_SHUTDOWN);
+    assert(feed_bus(&policy, 38000, 3680000, 0, 40, MP_BATTERY_NOT_CHARGING) == MP_BATTERY_SHUTDOWN);
+    /* The charger clears it. */
+    assert(feed_bus(&policy, 40000, 3900000, 1, 40, MP_BATTERY_CHARGING) == 0);
+    assert(!policy.bus_failed);
+
+    /* Single errors spread out are glitches, not a failure. */
+    struct mp_battery_policy sparse = {0};
+    assert(feed_bus(&sparse, 30000, 3700000, 0, 0, MP_BATTERY_DISCHARGING) == 0);
+    for (unsigned i = 1; i <= 5; ++i)
+        assert(feed_bus(&sparse, 30000 + i * 20000, 3700000 - (int)i * 1000, 0, i, MP_BATTERY_DISCHARGING) == 0);
+
+    /* Errors during the boot window belong to the boot hold. */
+    struct mp_battery_policy boot = {0};
+    assert(feed_bus(&boot, 300, 3700000, 0, 0, MP_BATTERY_DISCHARGING) == 0);
+    for (unsigned i = 1; i <= 5; ++i)
+        assert(feed_bus(&boot, 300 + i * 1000, 3700000, 0, i * 3, MP_BATTERY_DISCHARGING) == 0);
+
+    /* On the charger, errors never shut down here. */
+    struct mp_battery_policy charging = {0};
+    assert(feed_bus(&charging, 30000, 3700000, 1, 0, MP_BATTERY_CHARGING) == 0);
+    assert(feed_bus(&charging, 32000, 3700000, 1, 10, MP_BATTERY_CHARGING) == 0);
+}
+
+static void frozen_gauge(void)
+{
+    struct mp_battery_policy policy = {0};
+    /* Same reading below 3.60 V on battery for two minutes: the gauge is frozen. */
+    uint64_t at = 30000;
+    for (; at < 30000 + MP_BATTERY_FROZEN_MS; at += 2000)
+        assert(feed_bus(&policy, at, 3550000, 0, 0, MP_BATTERY_DISCHARGING) == 0);
+    assert(feed_bus(&policy, at, 3550000, 0, 0, MP_BATTERY_DISCHARGING) & MP_BATTERY_SHUTDOWN);
+
+    /* A changing reading never counts; neither does a steady one on the charger or above 3.60 V. */
+    struct mp_battery_policy moving = {0}, charger = {0}, high = {0};
+    for (at = 30000; at < 30000 + 2 * MP_BATTERY_FROZEN_MS; at += 2000) {
+        assert(feed_bus(&moving, at, 3550000 - (int)((at / 2000) % 2), 0, 0, MP_BATTERY_DISCHARGING) == 0);
+        assert(feed_bus(&charger, at, 3550000, 1, 0, MP_BATTERY_CHARGING) == 0);
+        assert(!(feed_bus(&high, at, 3700000, 0, 0, MP_BATTERY_DISCHARGING) & MP_BATTERY_SHUTDOWN));
+    }
+}
+
 int main(void)
 {
+    bus_records();
+    bus_failure();
+    frozen_gauge();
     configured_thresholds();
     startup_transient();
     low_capacity();
@@ -190,6 +272,6 @@ int main(void)
     startup_boundary();
     invalid_samples();
     continuity_and_charging();
-    puts("Battery policy: boot transient, configurable inclusive capacity warnings, unchanged eight-second cutoff, voltage boundary, freshness, continuity and charging passed.");
+    puts("Battery policy: boot transient, configurable inclusive capacity warnings, unchanged eight-second cutoff, voltage boundary, freshness, continuity and charging, T131 bus failure and frozen gauge passed.");
     return 0;
 }

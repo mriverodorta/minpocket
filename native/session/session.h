@@ -28,6 +28,8 @@ void mp_session_enable_direct_av(struct mp_session *, const struct mp_session_di
 int mp_session_audio_state(const struct mp_session *,struct mp_audio_state *);
 void mp_session_settings(struct mp_session *,struct mp_settings *);
 uint64_t mp_session_volume_change(const struct mp_session *, int *volume);
+/* 1 when M is held (and marks it used, so its release opens nothing): the caller handles the pair. */
+int mp_session_mode_combo(struct mp_session *);
 int mp_session_open(struct mp_session *,const char *id);
 unsigned mp_session_installed_count(const struct mp_session *);
 int mp_session_installed(const struct mp_session *,const char *id);
@@ -71,9 +73,17 @@ unsigned mp_session_frame_mark(const struct mp_session *,unsigned *slot);
 int mp_session_paint_since(struct mp_session *,const struct mp_font_surface *,unsigned slot,unsigned frames,
                            struct mp_ui_rect *bounds);
 void mp_session_paint_switcher(struct mp_session *,const struct mp_font_surface *);
+struct mp_task_view;
+/* The switcher's tasks (up to capacity) and the selected one, for drawing it elsewhere (UI 2, T124 M5); 0 when the
+ * switcher is closed. The strings stay valid until the session's next input or event. */
+unsigned mp_session_switcher_tasks(struct mp_session *,struct mp_task_view *,unsigned capacity,unsigned *selected);
 int mp_session_notifications_visible(const struct mp_session *);
 unsigned mp_session_notifications_wait(const struct mp_session *,uint64_t now_ms);
 void mp_session_paint_notifications(const struct mp_session *,const struct mp_font_surface *,struct mp_ui_rect tray);
+/* Hands every queued notification to take (oldest first) and empties the queue: the system overlay (UI 2, T124)
+ * shows them instead of the session's own drawing. Returns how many were handed over. */
+struct mp_notification_entry;
+unsigned mp_session_take_notifications(struct mp_session *,void (*take)(void *,const struct mp_notification_entry *),void *context);
 void mp_session_notify(struct mp_session *,enum mp_notification_type,const char *message);
 /* M + R1 was pressed: returns 1 once per press and writes a file-name-safe label for the screen in front (game ROM
  * name, app name or "Home"). The launcher captures and encodes the frame (SDK mp_media_jpeg_start). */

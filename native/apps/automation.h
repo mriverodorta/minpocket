@@ -78,6 +78,15 @@ static inline int mp_automation_format(const struct mp_automation *a,char *out,s
 }
 /* Due in local minute WALL/60: matches the expression and has not run in that minute. Missed minutes (device off or
  * asleep) are skipped, never replayed. Marks the minute as handled. */
+/* Due once per matching minute; missed minutes are not replayed. A wall clock set back by up to 3 hours (a time
+ * correction) does not run a job again inside minutes it already passed; set back further (the MP1 RTC ran 11 days
+ * ahead before it was corrected), the schedule starts over from the new clock instead of waiting for it to catch up. */
+#define MP_AUTOMATION_CLOCK_BACK_MINUTES 180
 static inline int mp_automation_due(struct mp_automation_schedule *s,long long minute,const struct tm *local)
-{if(minute<=s->last||!mp_cron_matches(&s->cron,local))return 0;s->last=minute;return 1;}
+{
+ if(s->last>=0&&minute<s->last-MP_AUTOMATION_CLOCK_BACK_MINUTES)s->last=-1;
+ if(minute<=s->last||!mp_cron_matches(&s->cron,local))return 0;
+ s->last=minute;
+ return 1;
+}
 #endif

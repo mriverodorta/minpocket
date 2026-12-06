@@ -19,18 +19,24 @@ struct mp1_frame {
 };
 
 /* A system surface on its own display plane (mp1_display_overlay_show). */
-enum { MP1_OVERLAYS = 2, MP1_OVERLAY_VOLUME = 0 };
+/* SYSTEM: UI 2 toasts + Hud (system-overlay.c). FADE: a full-screen picture whose plane alpha the display lowers, so a
+ * modal's backdrop fades without repainting (mp1_display_fade_buffer). */
+enum { MP1_OVERLAYS = 3, MP1_OVERLAY_VOLUME = 0, MP1_OVERLAY_SYSTEM = 1, MP1_OVERLAY_FADE = 2 };
+/* Plane properties of an overlay update: FB_ID, CRTC_ID, CRTC_X/Y/W/H, SRC_X/Y/W/H and alpha (optional). */
+enum { MP1_PLANE_PROPS = 11, MP1_PLANE_ALPHA = 10, MP1_ALPHA_OPAQUE = 65535 };
 enum mp1_overlay_format { MP1_OVERLAY_OPAQUE = 0, MP1_OVERLAY_ALPHA = 1 };
 struct mp1_overlay {
     int fd;                      /* the DRM file that owns the buffers and the plane state; -1 when unbound */
-    uint32_t plane, props[10];
+    uint32_t plane, props[MP1_PLANE_PROPS];
     struct mp1_frame frame[2];
-    unsigned front, retries, width, height, format;
+    unsigned front, retries, width, height, format; /* width/height: the buffers' size (landscape, with room to spare) */
     int visible, legacy, painted;
+    unsigned shown_width, shown_height; /* the surface's size in the last update */
 };
 
 struct mp1_display {
     struct mp1_flip_submit *submit_worker;
+    struct mp1_present *present; /* the present mailbox server while a direct-AV game runs (display-present.inc) */
     int fd;
     uint32_t connector, crtc;
     drmModeModeInfo mode, mode_60, mode_120;
@@ -94,5 +100,18 @@ int mp1_display_overlay_hide(struct mp1_display *display, unsigned slot);
 int mp1_display_overlay_visible(const struct mp1_display *display, unsigned slot);
 int mp1_display_volume(struct mp1_display *display, int y, int volume,
                        void (*paint)(const struct mp_font_surface *, int, int, int));
+/* Hardware fade (T124): a full-screen picture, opaque, on the overlay plane above the launcher's frame. The caller
+ * paints it into the buffer from mp1_display_fade_buffer (portrait as stored for the panel, *pitch bytes per row),
+ * shows it with mp1_display_fade_show, presents its next frame below it and then lowers the plane's alpha with
+ * mp1_display_fade_alpha until it is gone: each step is one plane property, nothing is repainted. Only while the
+ * launcher owns the display, nothing else is on an overlay plane and the plane has an alpha property; NULL / -1
+ * otherwise (the caller fades the usual way). */
+uint32_t *mp1_display_fade_buffer(struct mp1_display *display, unsigned *pitch);
+int mp1_display_fade_show(struct mp1_display *display);
+/* 0 (gone) .. MP1_ALPHA_OPAQUE. 0 when the plane took it, -1 to try again at the next loop (a commit is pending). */
+int mp1_display_fade_alpha(struct mp1_display *display, unsigned alpha);
+/* Takes the picture down (a blocking commit when it is still shown) and frees its buffer. */
+void mp1_display_fade_end(struct mp1_display *display);
+int mp1_display_fade_active(const struct mp1_display *display);
 
 #endif

@@ -22,6 +22,7 @@ files['examples/runtime-image.c']=(native/'sdk/examples/runtime-image.c').read_b
 files['examples/media.c']=(native/'sdk/examples/media.c').read_bytes()
 files['examples/video.c']=(native/'sdk/examples/video.c').read_bytes()
 files['examples/gallery.c']=(native/'sdk/examples/gallery.c').read_bytes()
+files['examples/charging-screen.c']=(native/'sdk/examples/charging-screen.c').read_bytes()
 files['examples/worker-job.c']=(native/'sdk/examples/worker-job.c').read_bytes()
 files['src/scripts/pack-startup-cache.c']=(root/'scripts/pack-startup-cache.c').read_bytes()
 for source in (native/'vendor/lz4').iterdir():
@@ -40,7 +41,7 @@ if ui_library.is_file():
 elif a.ui_library:
     p.error('The UI shared library does not exist')
 files['lib/pkgconfig/minpocket.pc']=(native/'sdk/minpocket.pc.in').read_text().replace('@PREFIX@','${pcfiledir}/../..').encode()
-files['build-info.json']=(json.dumps({'sdk_release':'1.14.0-r2','ui_release':'1.28.0-r4','abi':1,'target':'aarch64-unknown-linux-musl','buildroot':'2025.02.19','gcc':'13.4.0','musl':'1.2.6','python':'3.12.15','lua':'5.4.8','rust_example_compiler':'1.96.1','display':[960,720],'pixel_format':'0x00RRGGBB','license':'GPL-2.0-only'},indent=2)+'\n').encode()
+files['build-info.json']=(json.dumps({'sdk_release':'1.14.0-r2','ui_release':'1.29.0-r1','abi':1,'target':'aarch64-unknown-linux-musl','buildroot':'2025.02.19','gcc':'13.4.0','musl':'1.2.6','python':'3.12.15','lua':'5.4.8','rust_example_compiler':'1.96.1','display':[960,720],'pixel_format':'0x00RRGGBB','license':'GPL-2.0-only'},indent=2)+'\n').encode()
 a.output.parent.mkdir(parents=True,exist_ok=True)
 with a.output.open('wb') as f,gzip.GzipFile(fileobj=f,mode='wb',filename='',mtime=0) as gz,tarfile.open(fileobj=gz,mode='w') as tar:
     for name,body in sorted(files.items()):

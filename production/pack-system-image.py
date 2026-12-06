@@ -35,7 +35,7 @@ APPLETS = ('sh env test [ printf echo pwd true false cat head tail wc cut tr sor
 # The release is the API level compared with app `runtime_minimums`; ABI changes take a new soname major.
 OS_RUNTIMES = {
     'minpocket-sdk': ('1.14.0-r2', {}, {}, ['lib/libminpocket.so.1']),  # 1.14.0: damage-aware presents (T124); r2 faults the second surface buffer in after the first present
-    'minpocket-ui': ('1.28.0-r4', {'minpocket-sdk': 1}, {}, ['lib/libminpocket-ui.so.1']),  # 1.28.0: gallery (T107); r2 viewer strips alpha 232; r3 fit_rows scrolling list (T097); r4 sliders fill from their minimum (T129)
+    'minpocket-ui': ('1.29.0-r1', {'minpocket-sdk': 1}, {}, ['lib/libminpocket-ui.so.1']),  # 1.29.0: charging screen mp_ui_charging_screen_draw (T131); 1.28.0: gallery (T107); r2 viewer strips alpha 232; r3 fit_rows scrolling list (T097); r4 sliders fill from their minimum (T129)
     'minpocket-style': ('1.0.0-r1', {}, {}, []),
     'minpocket-themes': ('1.3.4-r1', {}, {}, []),  # 1.3.4: Home R2 preview legend binds home.video.hint.opacity + home.video.action (T127); needs UI 1.28.0-r3
     'shell': ('busybox-1.37.0-r1', {}, {a: 'bin/' + a for a in APPLETS}, []),
@@ -131,8 +131,9 @@ with tempfile.TemporaryDirectory() as temp:
                 'sbin/wpa_supplicant': find('wpa_supplicant'), 'sbin/wpa_cli': find('wpa_cli'),
                 'sbin/iw': find('iw'), 'sbin/dropbear': find('dropbear')}
     apps = ['opt/minpocket-apps/scraper-app', 'opt/minpocket-apps/scraper-worker']
-    # Loaded with dlopen by appctl/minpocket-app-exec (apps/platform/platform-libs.h), so not DT_NEEDED.
-    on_demand = [find_library(n) for n in ('libarchive.so.13', 'libmbedcrypto.so.16')]
+    # Loaded with dlopen by appctl/minpocket-app-exec (apps/platform/platform-libs.h), so not DT_NEEDED; UI 2 by the
+    # launcher's system overlay (native/system-overlay.c, T124 phase 4) after the second refresh, once /usr is mounted.
+    on_demand = [find_library(n) for n in ('libarchive.so.13', 'libmbedcrypto.so.16', 'libminpocket-ui.so.2')]
     needed = closure(list(programs.values()) + apps + on_demand)
     for target, source in programs.items():
         (stage / target).parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +159,7 @@ with tempfile.TemporaryDirectory() as temp:
     for base in libraries:
         if not (stage / 'lib' / base).exists():
             raise SystemExit('Library alias without its file: ' + base)
-    for required in ('libminpocket.so.1', 'libminpocket-ui.so.1', 'libz.so.1'):
+    for required in ('libminpocket.so.1', 'libminpocket-ui.so.1', 'libminpocket-ui.so.2', 'libz.so.1'):
         if required not in libraries:
             raise SystemExit('System image lacks ' + required)
     shutil.copyfile(root / 'usr/lib/os-release', stage / 'lib/os-release')

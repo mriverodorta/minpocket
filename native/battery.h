@@ -36,6 +36,10 @@ struct mp_battery_sample {
     struct mp_battery_reading reading;
     int online, voltage_uv, minimum_uv;
     uint64_t at_ms;
+    /* T131: power-bus (i2c0: RK817 + TCS4525) error records seen in the kernel log since the monitor started, and
+     * whether one was stamped during the boot window. The bus fails near empty; its readings then freeze. */
+    unsigned bus_errors;
+    int boot_bus_error;
 };
 
 /* Palette indices cache the approved artwork independently of a UI toolkit.

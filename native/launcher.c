@@ -6,6 +6,7 @@
 #include "sdk/include/minpocket-keyboard-settings.h"
 #include "controller-catalog.h"
 #include "display.h"
+#include "power-hold.h"
 #include "ui-performance.h"
 #include "graphics/service.h"
 #include "graphics/driver.h"
@@ -25,6 +26,8 @@
 #include "asset-platform.h"
 #include "library-paths.h"
 #include "session/session.h"
+#include "session/notifications.h"
+#include "system-overlay.h"
 #include "session/startup-boot.h"
 #include "session/clock.h"
 #include "indicators/activity.h"
@@ -32,6 +35,7 @@
 #include "dev-network.h"
 #include "sdk/ui/action-dialog.h"
 #include "power-backdrop.h"
+#include "task-view.h"
 #include "system-settings.h"
 #include "sdk/include/minpocket-appearance.h"
 #include "direction-repeat.h"
@@ -169,6 +173,11 @@ static int launcher_shortcut(unsigned code, enum page *page, uint64_t now)
     }
     return 0;
 }
+static void take_toast(void *overlay, const struct mp_notification_entry *entry)
+{
+    mp_system_overlay_toast(overlay, (unsigned)entry->type, entry->message, entry->has_icon ? entry->icon : NULL);
+}
+
 static void paint_volume_panel(const struct mp_font_surface *surface, int x, int y, int volume)
 {
     const struct mp_theme *theme = mp_theme_active();
@@ -190,7 +199,12 @@ static void paint_volume_panel(const struct mp_font_surface *surface, int x, int
 }
 
 static int open_game_display(void *context, int *volume_fd) { return mp1_display_open_game(context, volume_fd); }
-static int focus_game_display(void *context, int focused) { return mp1_display_game_focus(context, focused); }
+static int focus_game_display(void *context, int focused)
+{
+    /* The screen changes hands: clock up now, not after schedutil notices (T136: up to 1.5 s of repeated frames). */
+    mp_ui_performance_handoff_hint();
+    return mp1_display_game_focus(context, focused);
+}
 static void close_game_display(void *context) { mp1_display_close_game(context); }
 
 struct home_overlay { struct mp_status_bar *bar; struct mp_status_bar_cache *cache; int painted; };
@@ -255,7 +269,17 @@ static void power_off(void)
     mp_shutdown_storage_unseal(sealed);
 }
 
-static const uint64_t power_hold_ms = 1500, power_blur_ms = 500;
+/* T131: the boot hold's clean finish (settings saved, storage synced and sealed, as the power dialog does). */
+static void power_hold_finish(int off)
+{
+    if (settings) (void)mp_settings_flush(settings);
+    sync();
+    unsigned sealed = mp_shutdown_storage_seal();
+    reboot(off ? RB_POWER_OFF : RB_AUTOBOOT);
+    mp_shutdown_storage_unseal(sealed);
+}
+
+static const uint64_t power_hold_ms = 800, power_blur_ms = 500; /* PMIC reports the press 0.46-0.75 s late (T124) */
 static const mp_ui_action_dialog power_options = {
     .title = "Power", .message = "Choose a power action.",
     .accept = "Power off", .alternate = "Restart", .back = "Cancel",
@@ -289,6 +313,15 @@ static void screenshot_log(const char *format,...)
     if(n<0)return;
     int fd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC);
     if(fd>=0){(void)dprintf(fd,"<6>minpocket-launcher: screenshot: %s\n",line);close(fd);}
+}
+/* T124 hardware fade timing, one line per modal opening (dmesg). */
+static void fade_log(const char *format,...) __attribute__((format(printf,1,2)));
+static void fade_log(const char *format,...)
+{
+    char line[200];va_list args;va_start(args,format);int n=vsnprintf(line,sizeof line,format,args);va_end(args);
+    if(n<0)return;
+    int fd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC);
+    if(fd>=0){(void)dprintf(fd,"<6>minpocket-launcher: modal fade: %s\n",line);close(fd);}
 }
 static void take_screenshot(struct mp1_display *display,const char *label)
 {
@@ -430,6 +463,20 @@ static void adjust_brightness(int direction)
         int written=dprintf(fd, "%d\n", level + direction);
         if(!close(fd)&&written>0)mp_settings_set(settings,MP_SETTING_BRIGHTNESS,level+direction);
     }
+}
+
+/* M + Volume (owner, 2026-12-06): one level of the backlight from the saved setting (not the dimmed sysfs value).
+ * Returns the new level, or -1. The setting is applied by apply_display_settings. */
+static int step_brightness(int direction, int *maximum)
+{
+    int value, max = read_level(max_brightness_path);
+    if (max < 1 || mp_settings_get(settings, MP_SETTING_BRIGHTNESS, &value))
+        return -1;
+    value += direction;
+    value = value < 1 ? 1 : value > max ? max : value;
+    mp_settings_set(settings, MP_SETTING_BRIGHTNESS, value);
+    *maximum = max;
+    return value;
 }
 
 static int apply_display_settings(struct mp1_display *display)
@@ -891,6 +938,14 @@ int main(int argc, char **argv)
     }
     if (!restart)
         mount("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, NULL);
+    /* T131: the RK817 driver binds before /init (~0.12 s) and the SD card depends on it. If it did not bind, the
+     * first frame is the charging screen, never a Home that only looks working. A normal boot pays one sysfs mount
+     * and one lookup; a missing bind gets 200 ms to finish before it counts. */
+    int sysfs_mounted=0,power_hold=0;
+    if (!restart) {
+        sysfs_mounted=!mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL);
+        for(unsigned tries=0;sysfs_mounted&&(power_hold=mp_power_hold_needed())&&tries<20;++tries)usleep(10000);
+    }
     profile.devtmpfs = mp1_boot_ns();
 
     /* The saved Home comes from RAM. DRM can allocate the first buffer
@@ -923,7 +978,8 @@ int main(int argc, char **argv)
     enum page page = HOME;
     unsigned selected = 0;
     settings_display=&display;
-    draw(&display.front, &display, page, selected, 0, NULL);
+    if(power_hold)mp_power_hold_paint(&display.front,0,MP_POWER_HOLD_CHECK_MS/1000);
+    else draw(&display.front, &display, page, selected, 0, NULL);
     profile.drawn = mp1_boot_ns();
     for (;;) {
         profile.modeset_attempts++;
@@ -957,7 +1013,8 @@ int main(int argc, char **argv)
     mp1_counter_sample(&profile.second_counter, &profile.frequency);
 
     if (!restart) {
-        mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL);
+        if(!sysfs_mounted)mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL);
+        if(power_hold)mp_power_hold_run(&display); /* restarts the device; never reports ready */
         char hostname[64]={0};if(gethostname(hostname,sizeof hostname)||!hostname[0]||!strcmp(hostname,"(none)")||!strcmp(hostname,"localhost")){if(sethostname("minpocket",sizeof "minpocket"-1))perror("set host name");}
     }
 
@@ -1074,6 +1131,10 @@ int main(int argc, char **argv)
     home_view.font_debug=ui_debug;
     int redraw = ui_debug,font_reported=0;unsigned reported_font_mask=0;
     struct mp_direction_repeat navigation_repeat={0};
+    /* Held volume keys keep stepping like a phone's (owner, 2026-12-06): one step on press, then the repeat timer. */
+    struct mp_direction_repeat volume_repeat={0};
+    int volume_keys_brightness=0; /* the held volume key was pressed with M: it steps the brightness */
+    unsigned brightness_serial=0,overlay_brightness_serial=0;int brightness_level=0,brightness_maximum=0;
     int render_profile_fd = -1;unsigned render_profile_samples=0,gpu_settle=0;
     /* Animation presentation only. Boot milestones and direct emulators keep
      * their existing refresh paths. The panel remains at its saved rate. */
@@ -1093,6 +1154,15 @@ int main(int argc, char **argv)
     int modal_presented = 0, modal_backdrop_attempted = 0, modal_kind_seen = 0;
     unsigned modal_frame_serial = 0;
     uint64_t modal_blur_start = 0, modal_blur_next = 0;
+    uint64_t modal_due = 0; /* T124 M5: when the UI 2 power dialog or switcher needs its next step */
+    /* T124: the display crossfades the screen below the UI 2 modal from sharp to blurred: the overlay plane shows the
+     * modal over the sharp screen (shown at once), the launcher's frame the modal over the blurred one, and the plane's
+     * alpha falls to 0. The modal is the same in both, so only the screen below it fades; nothing is repainted per
+     * fade frame. modal_fade_begun: the plane went up; modal_fade_start: the blurred frame went below it. */
+    int modal_fade = 0, modal_settled = 0; /* settled: the last modal frame needs no further step (blur done) */
+    unsigned modal_fade_steps = 0, modal_fade_busy = 0;
+    uint64_t modal_fade_start = 0, modal_fade_begun = 0;
+    const uint64_t modal_fade_ms = 500; /* as the Backdrop's sharp-to-blurred crossfade */
 
     struct mp_ui_motion volume_slide = {
         .from = -MP1_VOLUME_HEIGHT, .target = -MP1_VOLUME_HEIGHT, .easing = MP_EASE_OUT_CUBIC
@@ -1102,6 +1172,11 @@ int main(int argc, char **argv)
      * volume_in_frame draws it into the launcher's frame instead while no plane takes it (another system surface
      * may hold the one usable plane); it tries the plane again the next time the indicator appears. */
     int volume_in_frame = 0, volume_plane_failures = 0;
+    /* System toasts and the volume Hud drawn by UI 2 on the system overlay plane (T124 phase 4). The library loads the
+     * first time either is needed, which is after the second refresh; without it the launcher keeps drawing both. */
+    struct mp_system_overlay *system_overlay = NULL;
+    int system_overlay_tried = 0, overlay_volume = -1;
+    uint64_t overlay_volume_at = 0;
 
     const char ready = MP_LAUNCHER_READY;
     if (supervisor >= 0 && write(supervisor, &ready, 1) != 1)
@@ -1404,17 +1479,66 @@ int main(int argc, char **argv)
         int modal = power_dialog || switcher_open, modal_kind = power_dialog ? 2 : switcher_open;
         if (!modal)
             mp1_display_drop_game_frame(&display);
+        if (!modal != !modal_kind_seen && display.game_fd >= 0)
+            mp_ui_performance_handoff_hint(); /* a modal opens over the game or gives it back (T136) */
         if (modal_kind != modal_kind_seen || display.game_frame_serial != modal_frame_serial) {
             /* A modal opened, closed or changed, or the screen below it changed: blur it again. */
             modal_kind_seen = modal_kind;
             modal_frame_serial = display.game_frame_serial;
             modal_presented = modal_backdrop_attempted = 0;
             modal_blur_start = modal_blur_next = 0;
+            if (modal_fade) {
+                mp1_display_fade_end(&display);
+                mp_system_overlay_modal_motion(system_overlay, 0);
+                modal_fade = 0, modal_fade_start = 0;
+            }
             mp_power_backdrop_release(modal_backdrop);
             modal_backdrop = NULL;
             redraw = 1;
+            mp_system_overlay_modal_recapture(system_overlay);
         }
-        if (modal && modal_presented && !modal_backdrop_attempted && !display.flip_pending)
+        /* T124 M5: UI 2 draws the power dialog and the switcher (over a Backdrop) when its library loads; the input
+         * and state stay here and in the session. Without it the v1 drawing below stays. */
+        int ui2_modal = 0;
+        if (modal && !system_overlay_tried) {
+            system_overlay_tried = 1;
+            system_overlay = mp_system_overlay_load(mp1_boot_ns() / 1000000);
+        }
+        if (system_overlay) {
+            uint64_t ui_ms = mp1_boot_ns() / 1000000;
+            int changed;
+            if (power_dialog) {
+                const char *message = shutdown_pending == MP_UI_DIALOG_ALTERNATE ? "Restarting..." :
+                                      shutdown_pending != MP_UI_DIALOG_NONE ? "Powering off..." : power_message;
+                changed = mp_system_overlay_power(system_overlay, message, shutdown_pending != MP_UI_DIALOG_NONE, ui_ms);
+            } else if (switcher_open) {
+                struct mp_task_view tasks[MP_SESSION_MAX];
+                unsigned selected = 0, count = mp_session_switcher_tasks(session, tasks, MP_SESSION_MAX, &selected);
+                changed = count ? mp_system_overlay_switcher(system_overlay, tasks, count, selected, ui_ms) : -1;
+            } else if ((changed = mp_system_overlay_modal_close(system_overlay)) > 0)
+                modal_due = ui_ms; /* let it finish and free its copies */
+            ui2_modal = modal && changed >= 0;
+            if (changed > 0)
+                redraw = 1;
+            if (changed > 0 && modal_fade && modal_fade_begun && modal_kind == modal_kind_seen) {
+                /* The modal itself changed (a selection, "Powering off..."): the plane's picture is stale; show the
+                 * blurred frame at once. A repaint with the same content leaves the fade running. */
+                fade_log("cut by a change after %llu ms, %u steps",
+                         (unsigned long long)(mp1_boot_ns() - modal_fade_begun) / 1000000, modal_fade_steps);
+                mp1_display_fade_end(&display);
+                mp_system_overlay_modal_motion(system_overlay, 0);
+                modal_fade = 0, modal_fade_start = 0;
+            }
+            if (modal_due && ui_ms >= modal_due) {
+                if (ui2_modal)
+                    redraw = 1;
+                else {
+                    unsigned wait = mp_system_overlay_modal_idle(system_overlay, ui_ms);
+                    modal_due = wait == UINT_MAX ? 0 : ui_ms + wait;
+                }
+            }
+        }
+        if (!ui2_modal && modal && modal_presented && !modal_backdrop_attempted && !display.flip_pending)
             redraw = 1;
         if (!modal_blur_start && mp_power_backdrop_ready(modal_backdrop)) {
             modal_blur_start = session_ms;
@@ -1427,6 +1551,26 @@ int main(int argc, char **argv)
         int volume = 0;
         uint64_t volume_at = mp_session_volume_change(session, &volume);
         int panel_open = volume_at && session_ms < volume_at + 2000;
+        int volume_fresh = panel_open && (volume_at != overlay_volume_at || volume != overlay_volume);
+        int brightness_fresh = brightness_serial != overlay_brightness_serial;
+        if (!system_overlay_tried && (volume_fresh || brightness_fresh || mp_session_notifications_visible(session))) {
+            system_overlay_tried = 1;
+            system_overlay = mp_system_overlay_load(mp1_boot_ns() / 1000000);
+        }
+        if (system_overlay) {
+            /* The overlay shows the session's toasts and the Hud; the v1 panel (and RetroArch's copy) stays hidden. */
+            mp_system_overlay_game(system_overlay, display.game_active);
+            mp_session_take_notifications(session, take_toast, system_overlay);
+            if (volume_fresh) {
+                overlay_volume_at = volume_at;
+                overlay_volume = volume;
+                mp_system_overlay_volume(system_overlay, volume);
+            }
+            if (brightness_fresh)
+                mp_system_overlay_brightness(system_overlay, brightness_level, brightness_maximum);
+            panel_open = 0;
+        }
+        overlay_brightness_serial = brightness_serial; /* shown, or no overlay to show it */
         if (panel_open)
             mp_ui_clock_request(&volume_clock, (unsigned)(volume_at + 2000 - session_ms));
         int target = panel_open ? 0 : -MP1_VOLUME_HEIGHT;
@@ -1522,7 +1666,35 @@ int main(int argc, char **argv)
                 mp_scene_runtime_dma_target(gpu_dma,back->fb,back->pitch);
 
                 unsigned blur_alpha = 0;
-                if (modal && modal_blur_start) {
+                if (ui2_modal) {
+                    /* UI 2 repaints the whole frame from its copy of the screen below: what is on screen now (the
+                     * front buffer), or a paused game's last frame; nothing below is painted again. */
+                    if (mp_system_overlay_modal_needs_below(system_overlay)) {
+                        const uint32_t *below = display.game_frame_valid ? display.game_frame : display.front.pixels;
+                        if (below && mp_system_overlay_modal_capture(system_overlay, below, back->pitch))
+                            painted = -1;
+                        else if (below && !modal_fade && !mp_system_overlay_modal_motion(system_overlay, 1)) {
+                            /* The modal over the sharp screen goes on the overlay plane now; this frame (below it)
+                             * gets the modal over the blurred screen; then the plane fades out. Without a free plane
+                             * the modal fades by itself. */
+                            unsigned fade_pitch = 0;
+                            uint32_t *fade_pixels = mp1_display_fade_buffer(&display, &fade_pitch);
+                            if (fade_pixels) {
+                                (void)mp_system_overlay_modal_paint_first(system_overlay, fade_pixels, fade_pitch,
+                                                                          mp1_boot_ns() / 1000000);
+                                if (!mp1_display_fade_show(&display))
+                                    modal_fade = 1, modal_fade_start = 0, modal_fade_begun = mp1_boot_ns(),
+                                    modal_fade_steps = modal_fade_busy = 0;
+                            }
+                            if (!modal_fade) {
+                                mp1_display_fade_end(&display);
+                                mp_system_overlay_modal_motion(system_overlay, 0);
+                            }
+                        }
+                    }
+                    mark->scene = scene;
+                    mark->status.valid = 0;
+                } else if (modal && modal_blur_start) {
                     uint64_t elapsed = session_ms - modal_blur_start;
                     blur_alpha = elapsed >= power_blur_ms ? 255 : (unsigned)(elapsed * 255 / power_blur_ms);
                     mp_power_backdrop_paint(modal_backdrop, &surface, blur_alpha);
@@ -1552,13 +1724,20 @@ int main(int argc, char **argv)
                     if(tray_visible && (!full || (page!=HOME&&!mp_session_presenting(session))))painted=mp_status_bar_paint(&status_bar,&surface,&mark->status);
                     if (tray_visible && painted >= 0 && show_status_edges) status_outline(&surface, status_bounds);
                     mp_session_paint_notifications(session,&surface,status_bounds);
-                    if (painted >= 0 && modal && modal_presented && !modal_backdrop_attempted) {
+                    if (painted >= 0 && !ui2_modal && modal && modal_presented && !modal_backdrop_attempted) {
                         modal_backdrop_attempted = 1;
                         modal_backdrop = mp_power_backdrop_start(&surface);
                     }
                 }
                 mp_session_painted(session);
-                if(power_dialog)paint_power_dialog(&surface,power_message,shutdown_pending);
+                if (ui2_modal) {
+                    if (painted >= 0) {
+                        uint64_t ui_ms = mp1_boot_ns() / 1000000;
+                        unsigned wait = mp_system_overlay_modal_paint(system_overlay, back->pixels, back->pitch, ui_ms);
+                        modal_due = wait == UINT_MAX ? 0 : ui_ms + wait;
+                        modal_settled = wait == UINT_MAX;
+                    }
+                } else if(power_dialog)paint_power_dialog(&surface,power_message,shutdown_pending);
                 else if(switcher_open)mp_session_paint_switcher(session,&surface);
                 if (volume_in_frame && panel_y > -MP1_VOLUME_HEIGHT)
                     paint_volume_panel(&surface, MP1_VOLUME_X, panel_y, volume);
@@ -1573,11 +1752,43 @@ int main(int argc, char **argv)
                     submitted_status = status_bar.generation;
                     if (modal) {
                         modal_presented = 1;
+                        if (modal_fade && !modal_fade_start && modal_settled)
+                            modal_fade_start = mp1_boot_ns(); /* the finished picture (blur included) is below */
+
                         if (modal_blur_start)
                             modal_blur_next = blur_alpha == 255 ? 0 : session_ms + 16;
                     }
                 }
             }
+        }
+        if (modal_fade) {
+            if (!modal || display.game_active) {
+                mp1_display_fade_end(&display);
+                mp_system_overlay_modal_motion(system_overlay, 0);
+                modal_fade = 0, modal_fade_start = 0;
+            } else if (!modal_fade_start && mp1_boot_ns() - modal_fade_begun > 300000000ull) {
+                modal_fade_start = mp1_boot_ns(); /* the blurred frame is late: fade to whatever is below */
+            } else if (modal_fade_start) {
+                uint64_t now = mp1_boot_ns(), elapsed = (now - modal_fade_start) / 1000000;
+                if (elapsed >= modal_fade_ms) {
+                    fade_log("blurred frame below %llu ms after the plane, fade done at %llu ms, %u steps, %u busy",
+                             (unsigned long long)(modal_fade_start - modal_fade_begun) / 1000000,
+                             (unsigned long long)(now - modal_fade_begun) / 1000000, modal_fade_steps, modal_fade_busy);
+                    mp1_display_fade_end(&display);
+                    mp_system_overlay_modal_motion(system_overlay, 0); /* later changes animate as usual */
+                    modal_fade = 0, modal_fade_start = 0;
+                } else if (!mp1_display_fade_alpha(&display, (unsigned)(MP1_ALPHA_OPAQUE -
+                                                                        elapsed * MP1_ALPHA_OPAQUE / modal_fade_ms)))
+                    ++modal_fade_steps;
+                else
+                    ++modal_fade_busy;
+            }
+        }
+        unsigned overlay_wait = UINT_MAX;
+        if (mp_system_overlay_visible(system_overlay)) {
+            struct mp_ui_rect tray = tray_visible ? mp_status_bar_screen_bounds(&status_bar) : (struct mp_ui_rect){0};
+            mp_system_overlay_top(system_overlay, tray.height ? tray.y + (int)tray.height + 8 : 0);
+            overlay_wait = mp_system_overlay_update(system_overlay, &display, mp1_boot_ns() / 1000000);
         }
         if(home_visible&&!navigation_repeat.code&&!redraw&&!display.flip_pending&&mp_home_view_wait(&home_view,mp1_boot_ns()/1000000)==UINT_MAX)
             mp_ui_performance_idle();
@@ -1618,8 +1829,12 @@ int main(int argc, char **argv)
         if(page==SETTINGS&&!mp_session_presenting(session)){unsigned settings_wait=mp_sv_wait(&settings_view,mp1_boot_ns()/1000000);if(settings_wait<timeout)timeout=settings_wait;}
         unsigned direction_wait=mp_direction_repeat_wait(&navigation_repeat,mp1_boot_ns()/1000000);
         if(direction_wait<timeout)timeout=direction_wait;
+        if(suspend_pending||shutdown_pending)mp_direction_repeat_cancel(&volume_repeat);
+        direction_wait=mp_direction_repeat_wait(&volume_repeat,mp1_boot_ns()/1000000);
+        if(direction_wait<timeout)timeout=direction_wait;
         unsigned volume_wait = mp_ui_clock_wait(&volume_clock, session_ms);
         if (volume_wait < timeout) timeout = volume_wait;
+        if (overlay_wait < timeout) timeout = overlay_wait;
         if(home_visible){unsigned home_wait=mp_home_view_wait(&home_view,mp1_boot_ns()/1000000);if(home_wait<timeout)timeout=home_wait;}
         {unsigned preview_wait=mp_home_preview_wait(&home_preview,(unsigned)preview_delay,mp1_boot_ns()/1000000);if(preview_wait<timeout)timeout=preview_wait;}
         if (mp_session_notifications_visible(session)) {
@@ -1632,8 +1847,15 @@ int main(int argc, char **argv)
         if ((inputs[0].fd < 0 || (inputs[6].fd < 0 && mp_session_presenting(session))) &&
             now_ms < profile.second_refresh / 1000000 + 1000 && timeout > 10)
             timeout = 10;
+        if (modal_due) {
+            uint64_t now = mp1_boot_ns() / 1000000;
+            uint64_t wait = modal_due > now ? modal_due - now : 0;
+            if (wait < timeout) timeout = (unsigned)wait;
+        }
         if (modal_backdrop && !modal_blur_start && timeout > 16)
             timeout = 16;
+        if (modal_fade && timeout > 4) /* one alpha step per refresh; a step while a commit is pending waits */
+            timeout = 4;
         if (modal_blur_next && !display.flip_pending) {
             uint64_t now = mp_session_now_ms();
             uint64_t wait = modal_blur_next > now ? modal_blur_next - now : 0;
@@ -1682,6 +1904,13 @@ int main(int argc, char **argv)
                 struct timespec stamp;
                 if (clock_gettime(CLOCK_BOOTTIME,&stamp)) continue;
                 uint64_t now=(uint64_t)stamp.tv_sec*1000+stamp.tv_nsec/1000000;
+                /* T131: power-bus errors during boot leave a Home that only looks working (no clock, codec or
+                 * gauge): replace it with the hold screen at once and restart once the bus is quiet. Only a boot's
+                 * own launcher acts on it, within the boot window. */
+                if(!restart&&sample.boot_bus_error&&now<MP_BATTERY_BUS_BOOT_MS+10000){
+                    if(display.game_active)mp1_display_close_game(&display);
+                    mp_power_hold_bus(&display,inputs[3].fd,power_hold_finish);
+                }
                 unsigned battery_action=mp_battery_policy_update(&battery_policy,&sample,now,critical_percent);
                 struct mp_battery_reading reading=sample.reading;
                 if (battery_action & (MP_BATTERY_WARN|MP_BATTERY_SHUTDOWN))mp_display_idle_activity(&display_idle,now);
@@ -1744,7 +1973,7 @@ int main(int argc, char **argv)
             if (input_index == 3 && !dev_polled) break;
             unsigned i=input_index==2?6:input_index==3?dev_slot:input_index;
             if (inputs[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                mp_direction_repeat_cancel(&navigation_repeat);
+                mp_direction_repeat_cancel(&navigation_repeat);mp_direction_repeat_cancel(&volume_repeat);
                 if (i == 0) {
                     mp_session_primary_input(session,-1);
                     const struct input_event release = {.type=EV_KEY,.code=BTN_MODE};
@@ -1760,7 +1989,7 @@ int main(int argc, char **argv)
             struct input_event event;
             while (read(inputs[i].fd, &event, sizeof event) == sizeof event) {
                 if(event.type==EV_SYN&&event.code==SYN_DROPPED){
-                    mp_direction_repeat_cancel(&navigation_repeat);mp_display_idle_lost(&display_idle,mp1_boot_ns()/1000000);
+                    mp_direction_repeat_cancel(&navigation_repeat);mp_direction_repeat_cancel(&volume_repeat);mp_display_idle_lost(&display_idle,mp1_boot_ns()/1000000);
                 }
                 if (i == 6) {
                     if (event.type == EV_SYN && event.code == SYN_DROPPED) {
@@ -1776,7 +2005,7 @@ int main(int argc, char **argv)
                     }
                 }
                 if(event.type==EV_KEY&&mp_display_idle_input(&display_idle,event.code,event.value,mp1_boot_ns()/1000000)){
-                    mp_direction_repeat_cancel(&navigation_repeat);redraw=1;continue;
+                    mp_direction_repeat_cancel(&navigation_repeat);mp_direction_repeat_cancel(&volume_repeat);redraw=1;continue;
                 }
                 if(event.type==EV_KEY && event.code==KEY_POWER) {
                     mp_direction_repeat_cancel(&navigation_repeat);
@@ -1800,10 +2029,21 @@ int main(int argc, char **argv)
                     if(!event.value)power_back_release=0;
                     continue;
                 }
-                if(power_dialog&&event.type==EV_KEY&&
-                   (event.code==KEY_VOLUMEDOWN||event.code==KEY_VOLUMEUP)){
-                    (void)mp_session_input(session,&event);
-                    continue;
+                if(event.type==EV_KEY&&(event.code==KEY_VOLUMEDOWN||event.code==KEY_VOLUMEUP)){
+                    /* Over Home, apps, games and the power dialog alike; the session steps the volume. */
+                    if(event.value==1)volume_keys_brightness=!power_dialog&&mp_session_mode_combo(session);
+                    if(suspend_pending||shutdown_pending)mp_direction_repeat_cancel(&volume_repeat);
+                    else (void)mp_direction_repeat_input(&volume_repeat,event.code,event.value,mp1_boot_ns()/1000000);
+                    if(event.value==1&&!power_dialog){
+                        mp_direction_repeat_cancel(&navigation_repeat);
+                        if(!display.game_active&&!mp_session_presenting(session))mp_ui_performance_hint();
+                    }
+                    if(!volume_keys_brightness)(void)mp_session_input(session,&event);
+                    else if(event.value==1){
+                        int level=step_brightness(event.code==KEY_VOLUMEUP?1:-1,&brightness_maximum);
+                        if(level>0){brightness_level=level;++brightness_serial;(void)apply_display_settings(&display);}
+                    }
+                    redraw=1;continue;
                 }
                 if(power_dialog){
                     if(!shutdown_pending&&event.type==EV_KEY&&event.value==1){
@@ -1935,6 +2175,17 @@ int main(int argc, char **argv)
         /* Drain physical releases before taking a due repeat at the same time. */
         if(power_dialog||suspend_pending||shutdown_pending||mp_session_presenting(session)||mp_session_switcher(session))
             mp_direction_repeat_cancel(&navigation_repeat);
+        if(suspend_pending||shutdown_pending)mp_direction_repeat_cancel(&volume_repeat);
+        unsigned volume_step=mp_direction_repeat_take(&volume_repeat,mp1_boot_ns()/1000000);
+        if(volume_step&&volume_keys_brightness){
+            int level=step_brightness(volume_step==KEY_VOLUMEUP?1:-1,&brightness_maximum);
+            if(level>0){brightness_level=level;++brightness_serial;(void)apply_display_settings(&display);}
+            redraw=1;
+        }else if(volume_step){
+            const struct input_event step={.type=EV_KEY,.code=(unsigned short)volume_step,.value=1};
+            (void)mp_session_input(session,&step);
+            redraw=1;
+        }
         unsigned repeated=mp_direction_repeat_take(&navigation_repeat,mp1_boot_ns()/1000000);
         if(repeated){
             int handled=launcher_direction(page,&home_view,repeated,mp1_boot_ns()/1000000,development);

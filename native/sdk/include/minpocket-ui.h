@@ -143,6 +143,22 @@ enum mp_ui_task_action mp_ui_task_manager_key(mp_ui_task_manager *manager, enum 
 void mp_ui_task_manager_draw(const mp_ui_task_manager *manager, const mp_ui_surface *surface,
                              const mp_ui_theme *theme);
 
+/* Charging screen (UI 1.29, T131): a full-screen, input-free status screen for when the device cannot start yet,
+ * such as a battery too low to boot or a power chip that does not answer. An animated pixel battery over a title,
+ * a status line and a small diagnostics line, centred. The caller owns the text and decides when to leave.
+ * It draws everything from code (built-in font and theme), so it also works before any storage is mounted. */
+typedef struct {
+    const char *title;  /* "Charging", "Battery too low to start". Required. */
+    const char *status; /* The caller's line, e.g. "3.45 V · charging · next check in 23 s". NULL: none. */
+    const char *detail; /* Small diagnostics line, e.g. "Power chip: not responding". NULL: none. */
+    int level;          /* Known charge 0-100 (fills that many of the five segments); < 0 unknown (empty). */
+    int charging;       /* Non-zero: the segments above the level fill in turn. Zero: the battery blinks in danger. */
+} mp_ui_charging_screen;
+/* Draws the whole surface for time now_ms (any monotonic milliseconds). Returns the milliseconds until the picture
+ * changes (draw again then, or earlier when the text changes); 0 when nothing was drawn (invalid arguments). */
+unsigned mp_ui_charging_screen_draw(const mp_ui_charging_screen *screen, const mp_ui_surface *surface,
+                                    const mp_ui_theme *theme, uint64_t now_ms);
+
 uint32_t mp_ui_abi(void);
 mp_ui_theme mp_ui_default_theme(void);
 enum mp_ui_input_key mp_ui_input(const mp_event *event);

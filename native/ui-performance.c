@@ -71,22 +71,26 @@ int mp_ui_performance_worker(void)
  int lock=open(MP_UI_CPU_LOCK,O_RDWR|O_CREAT|O_CLOEXEC,0600);
  if(lock<0||flock(lock,LOCK_EX))return 1;
  struct sigaction action={.sa_handler=stop};sigemptyset(&action.sa_mask);sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);sigaction(SIGHUP,&action,NULL);
- unsigned original=0,gpu_original=0,active_floor=0;int active=0,gpu_active=0;uint64_t expires=0;
+ unsigned original=0,gpu_original=0,active_floor=0;int active=0,gpu_active=0;uint64_t expires=0,handoff_until=0;
  while(!stopping){
   uint64_t now=milliseconds();
-  if((active||gpu_active)&&now>=expires){if(active&&read_floor()==active_floor)(void)write_floor(original);active=0;if(gpu_active)restore_gpu(gpu_original);gpu_active=0;}
+  if((active||gpu_active)&&now>=expires){if(active&&read_floor()==active_floor)(void)write_floor(original);active=0;if(gpu_active)restore_gpu(gpu_original);gpu_active=0;handoff_until=0;}
   struct pollfd p={3,POLLIN,0};int timeout=(active||gpu_active)?(int)(expires-now):-1;
   int ready=poll(&p,1,timeout);if(ready<0){if(errno==EINTR)continue;break;}
   if(!ready)continue;
   if(p.revents&(POLLHUP|POLLERR|POLLNVAL))break;
   unsigned char bytes[64];ssize_t n=recv(3,bytes,sizeof bytes,MSG_DONTWAIT);
   if(n<=0){if(n<0&&(errno==EAGAIN||errno==EINTR))continue;break;}
-  if(!bytes[0]){if(active&&read_floor()==active_floor)(void)write_floor(original);active=0;if(gpu_active)restore_gpu(gpu_original);gpu_active=0;continue;}
-  unsigned target=bytes[0]==2?startup_floor():1104000;
+  now=milliseconds();
+  /* Idle ends a navigation or startup boost at once; a handoff boost runs its full time. */
+  if(!bytes[0]){if(now<handoff_until)continue;if(active&&read_floor()==active_floor)(void)write_floor(original);active=0;if(gpu_active)restore_gpu(gpu_original);gpu_active=0;continue;}
+  unsigned target=bytes[0]>=2?startup_floor():1104000;
+  if(bytes[0]==3)handoff_until=now+2000;
+  else if(now<handoff_until)target=active_floor>target?active_floor:target; /* never lower a running handoff boost */
   if(active&&active_floor!=target&&read_floor()==active_floor&&!write_floor(target))active_floor=target;
   if(!active){original=read_floor();if(original&&original<target&&!write_floor(target)){active=1;active_floor=target;}}
   if(!gpu_active){gpu_original=read_policy(MP_UI_GPU_POLICY);if(gpu_original&&gpu_original<400000000&&!write_policy(MP_UI_GPU_POLICY,400000000))gpu_active=1;}
-  if(active||gpu_active)expires=milliseconds()+350;
+  if(active||gpu_active){uint64_t until=milliseconds()+350;if(handoff_until>until)until=handoff_until;if(until>expires)expires=until;}
  }
  if(active&&read_floor()==active_floor)(void)write_floor(original);
  if(gpu_active)restore_gpu(gpu_original);
@@ -121,6 +125,7 @@ static void hint(unsigned char value)
 }
 void mp_ui_performance_hint(void){hint(1);}
 void mp_ui_performance_startup_hint(void){hint(2);}
+void mp_ui_performance_handoff_hint(void){hint(3);}
 void mp_ui_performance_idle(void)
 {
  if(channel<0||!hinted)return;

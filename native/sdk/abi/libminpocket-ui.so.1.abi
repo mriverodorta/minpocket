@@ -469,3 +469,4 @@ MINPOCKET_UI_1_19 mp_ui_gallery_tile_bounds
 MINPOCKET_UI_1_19 mp_ui_gallery_visible
 MINPOCKET_UI_1_19 mp_ui_image_viewer_draw
 MINPOCKET_UI_1_19 mp_ui_image_viewer_key
+MINPOCKET_UI_1_20 mp_ui_charging_screen_draw

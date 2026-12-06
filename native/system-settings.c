@@ -103,9 +103,11 @@ struct mp_settings {
 };
 static unsigned long long milliseconds(void)
 {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (unsigned long long)t.tv_sec*1000+t.tv_nsec/1000000;}
+/* Timed waits run on CLOCK_MONOTONIC (the condition variable is created with it): a wall clock set back or forward,
+ * as when the MP1 RTC time is corrected, must neither stall the worker nor cut a flush short. */
 static struct timespec deadline(unsigned ms)
 {
- struct timespec t;clock_gettime(CLOCK_REALTIME,&t);t.tv_sec+=ms/1000;t.tv_nsec+=(long)(ms%1000)*1000000;
+ struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);t.tv_sec+=ms/1000;t.tv_nsec+=(long)(ms%1000)*1000000;
  if(t.tv_nsec>=1000000000){t.tv_sec++;t.tv_nsec-=1000000000;}return t;
 }
 static void *settings_worker(void *context)
@@ -196,7 +198,10 @@ struct mp_settings *mp_settings_open(const char *directory,const char *ready_pat
  s->value[MP_SETTING_REPEAT_DELAY]=400;s->value[MP_SETTING_REPEAT_INTERVAL]=80;
  s->value[MP_SETTING_PREVIEW_DELAY]=3;s->value[MP_SETTING_PREVIEW_AUDIO]=0;
  if(pthread_mutex_init(&s->mutex,NULL)){free(s);return NULL;}
- if(pthread_cond_init(&s->changed,NULL)){pthread_mutex_destroy(&s->mutex);free(s);return NULL;}
+ pthread_condattr_t monotonic;int cond_error=pthread_condattr_init(&monotonic);
+ if(!cond_error)cond_error=pthread_condattr_setclock(&monotonic,CLOCK_MONOTONIC);
+ if(!cond_error){cond_error=pthread_cond_init(&s->changed,&monotonic);pthread_condattr_destroy(&monotonic);}
+ if(cond_error){pthread_mutex_destroy(&s->mutex);free(s);return NULL;}
  pthread_attr_t attributes;pthread_attr_init(&attributes);pthread_attr_setstacksize(&attributes,128*1024);
  int rc=pthread_create(&s->worker,&attributes,settings_worker,s);pthread_attr_destroy(&attributes);
  if(rc){pthread_cond_destroy(&s->changed);pthread_mutex_destroy(&s->mutex);free(s);return NULL;}return s;

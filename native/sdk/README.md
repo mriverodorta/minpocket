@@ -285,6 +285,29 @@ is set; X with SELECT held returns `MP_UI_TASK_FORCE` when it `can_force` and a
 Draw with `mp_ui_task_manager_draw`. Legends appear only when the selected task
 allows them. Symbol node `MINPOCKET_UI_1_17`; see `examples/task-manager.c`.
 
+## Charging screen (UI 1.29.0-r1)
+
+`mp_ui_charging_screen_draw` draws a full-screen, input-free status screen for when the device cannot start yet,
+such as a battery too low to boot or a power chip that does not answer (T131). It shows an animated pixel battery
+with five segments, a title, an optional status line and an optional diagnostics line, centred with Clay. It uses
+only the built-in pixel font and theme, so the OS also draws it before any storage is mounted.
+
+```c
+mp_ui_charging_screen screen = {.title = "Charging", .status = "3.45 V - charging - next check in 23 s",
+                                .detail = "Power chip: responding", .level = 40, .charging = 1};
+unsigned due = mp_ui_charging_screen_draw(&screen, &surface, NULL, now_ms); /* draw again in due ms */
+```
+
+- `level` 0-100 fills that many fifths; below 0 means unknown (empty).
+- `charging` set: the segments above the level fill one by one every 450 ms. Unset: the battery blinks in the
+  danger colour every 600 ms.
+- The return value is the time until the picture changes; draw again then, or earlier when your text changes
+  (a countdown). It returns 0 for invalid arguments and draws nothing.
+- The screen takes no input. The caller decides when to leave it and what the buttons do.
+- Monogram draws `·` high; use `-` or `/` as a separator.
+
+Example: `examples/charging-screen.c`. Check: `make check-charging-screen`.
+
 ## Gallery: image grid and viewer (UI 1.28.0-r1)
 
 `minpocket-gallery.h` (symbol node `MINPOCKET_UI_1_19`) provides the image grid and the full-screen viewer
@@ -763,6 +786,8 @@ SDK 1.10.0-r1 (2026-12-03, T109) adds [background jobs for app workers](#backgro
 SDK 1.11.0-r1 (2026-12-03, T110) adds [dmabuf JPEG sources](#media-jpeg-screenshots-and-thumbnails) (`mp_media_jpeg_start_dmabuf`) under MINPOCKET_1_9 and plays video with the RGA importing the decoder's buffers. It ships with UI 1.26.0-r1, which adds `mp_ui_scene_draw_live` under MINPOCKET_UI_1_18. Declare 1.11.0-r1 and 1.26.0-r1 as the minimums for them.
 
 SDK 1.12.0-r1 (2026-12-04, T113/T114) adds [dmabuf video frames](#media-video-playback) (`mp_media_video_open_with`, `mp_media_video_latest_dmabuf`) under MINPOCKET_1_10. It ships with UI 1.27.0-r1, which adds the scene flag `MP_UI_SCENE_IMAGE_DMABUF` and the appended `image_dmabuf` value field (no new symbols). Declare 1.12.0-r1 and 1.27.0-r1 as the minimums for them; the dmabuf mode also needs the GStreamer runtime 1.28.9-r7. UI 1.27.0-r2 (T118) shows a task manager status in parentheses after the task name instead of on a line under the icons; the panel is one line shorter (no API change).
+
+UI 1.29.0-r1 (2026-12-06, T131) adds the [charging screen](#charging-screen-ui-1290-r1) (`mp_ui_charging_screen_draw`) under the new symbol node `MINPOCKET_UI_1_20`. Declare 1.29.0-r1 as the minimum for it. No existing symbol, structure or scene field changes.
 
 UI 1.28.0-r4 (2026-12-05, T129) fixes settings sliders whose minimum is not zero: the track fills from the minimum, so the lowest value shows an empty track, and the slider dialog shows the same percentage as the row. Sliders that start at zero are unchanged. No API change.
 

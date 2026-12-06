@@ -28,6 +28,7 @@ static void load(struct mp_controller_service *s)
  char path[PATH_MAX];snprintf(path,sizeof path,"%s/controller-order",s->directory);int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return;struct stat st;if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size>1024){close(fd);return;}FILE *f=fdopen(fd,"r");if(!f){close(fd);return;}struct mp_controller_order order={0};char line[80];int ok=1;
  while(fgets(line,sizeof line,f)){line[strcspn(line,"\n")]=0;if(!mp_controller_id_valid(line)||order.count==MP_CONTROLLERS_MAX){ok=0;break;}for(unsigned j=0;j<order.count;j++)if(!strcmp(order.ids[j],line))ok=0;if(!ok)break;snprintf(order.ids[order.count++],64,"%s",line);}fclose(f);if(ok)s->order=order;
 }
+/* The 2 s rescan waits on CLOCK_MONOTONIC: a wall clock set back (RTC time corrected) must not stall it. */
 static void *worker(void *ctx)
 {
  struct mp_controller_service *s=ctx;
@@ -41,13 +42,13 @@ static void *worker(void *ctx)
    if(strcmp(s->published,text)){if(atomic_file(MP_CONTROLLERS_PATH,text,0644))snprintf(error,sizeof error,"Controller status could not be published.");else snprintf(s->published,sizeof s->published,"%s",text);}
    pthread_mutex_lock(&s->lock);s->count=n;memcpy(s->devices,ordered,sizeof ordered);snprintf(s->error,sizeof s->error,"%s",error);pthread_mutex_unlock(&s->lock);
   }
-  pthread_mutex_lock(&s->lock);if(!s->stop&&!s->pending){struct timespec until;clock_gettime(CLOCK_REALTIME,&until);until.tv_sec+=2;pthread_cond_timedwait(&s->changed,&s->lock,&until);}pthread_mutex_unlock(&s->lock);
+  pthread_mutex_lock(&s->lock);if(!s->stop&&!s->pending){struct timespec until;clock_gettime(CLOCK_MONOTONIC,&until);until.tv_sec+=2;pthread_cond_timedwait(&s->changed,&s->lock,&until);}pthread_mutex_unlock(&s->lock);
  }return NULL;
 }
 struct mp_controller_service *mp_controller_service_open(const char *directory,const char *ready)
 {
  if(!directory||strlen(directory)>=PATH_MAX-32||(ready&&strlen(ready)>=PATH_MAX))return NULL;
- struct mp_controller_service *s=calloc(1,sizeof *s);if(!s)return NULL;snprintf(s->directory,sizeof s->directory,"%s",directory);snprintf(s->ready,sizeof s->ready,"%s",ready?ready:"");if(pthread_mutex_init(&s->lock,NULL)){free(s);return NULL;}if(pthread_cond_init(&s->changed,NULL)){pthread_mutex_destroy(&s->lock);free(s);return NULL;}pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,128*1024);int rc=pthread_create(&s->thread,&attr,worker,s);pthread_attr_destroy(&attr);if(rc){pthread_cond_destroy(&s->changed);pthread_mutex_destroy(&s->lock);free(s);return NULL;}return s;
+ struct mp_controller_service *s=calloc(1,sizeof *s);if(!s)return NULL;snprintf(s->directory,sizeof s->directory,"%s",directory);snprintf(s->ready,sizeof s->ready,"%s",ready?ready:"");if(pthread_mutex_init(&s->lock,NULL)){free(s);return NULL;}pthread_condattr_t monotonic;int cond_error=pthread_condattr_init(&monotonic);if(!cond_error)cond_error=pthread_condattr_setclock(&monotonic,CLOCK_MONOTONIC);if(!cond_error){cond_error=pthread_cond_init(&s->changed,&monotonic);pthread_condattr_destroy(&monotonic);}if(cond_error){pthread_mutex_destroy(&s->lock);free(s);return NULL;}pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,128*1024);int rc=pthread_create(&s->thread,&attr,worker,s);pthread_attr_destroy(&attr);if(rc){pthread_cond_destroy(&s->changed);pthread_mutex_destroy(&s->lock);free(s);return NULL;}return s;
 }
 void mp_controller_service_snapshot(struct mp_controller_service *s,mp_controller_info *out,unsigned *count,char error[128]){if(!s){*count=0;snprintf(error,128,"Controller service unavailable.");return;}pthread_mutex_lock(&s->lock);*count=s->count;memcpy(out,s->devices,sizeof s->devices);snprintf(error,128,"%s",s->error);pthread_mutex_unlock(&s->lock);}
 void mp_controller_service_move(struct mp_controller_service *s,const char *id,unsigned player){if(!s||!mp_controller_id_valid(id))return;pthread_mutex_lock(&s->lock);snprintf(s->move_id,sizeof s->move_id,"%s",id);s->player=player;s->pending=1;pthread_cond_signal(&s->changed);pthread_mutex_unlock(&s->lock);}

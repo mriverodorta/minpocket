@@ -296,6 +296,12 @@ static inline int mp_rom_cache_copy(const char *source,const char *destination,c
  return 0;
 }
 
+/* `last_played` orders the games for eviction (least recently played first out). It is the wall time, but never
+ * below the newest stamp already in the cache: entries stamped while the clock ran ahead (the MP1 RTC was 11 days
+ * ahead before it was corrected) would otherwise count as the most recent and never leave. */
+static inline long long mp_rom_cache_stamp(const struct mp_rom_cache *c,long long now)
+{long long stamp=now;for(unsigned i=0;i<c->count;i++)if(c->entries[i].last_played>=stamp)stamp=c->entries[i].last_played+1;return stamp;}
+
 /* Cache `rom` (catalog path, primary card only). Returns 1 cached now, 0 already cached and valid, -1 failure
  * (too big, unreadable, changed during the copy, or out of space). `now` = wall time for last played. */
 static inline int mp_rom_cache_add(const char *root,const char *rom,long long now,uint32_t serial)
@@ -307,6 +313,7 @@ static inline int mp_rom_cache_add(const char *root,const char *rom,long long no
  struct mp_rom_cache c;(void)mp_rom_cache_load(root,&c);
  (void)mp_rom_cache_prune(root,&c,1);
  int found=mp_rom_cache_find(&c,rom);
+ now=mp_rom_cache_stamp(&c,now);
  if(found>=0){c.entries[found].last_played=now;return mp_rom_cache_save(root,&c)?-1:0;}
  static char members[MP_ROM_CACHE_MAX_FILES][MP_ROM_CACHE_PATH];
  int n=mp_rom_cache_members(root,rom,members,MP_ROM_CACHE_MAX_FILES);if(n<=0)return -1;

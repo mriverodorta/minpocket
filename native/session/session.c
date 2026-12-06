@@ -29,6 +29,7 @@
 #include "../indicators/activity.h"
 #include "../button-prompts.h"
 #include "../sdk/ui/task-switcher.h"
+#include "../task-view.h"
 #include "../stick-calibration.h"
 #include <time.h>
 #include <dirent.h>
@@ -1176,7 +1177,7 @@ int mp_session_input_with_feedback(struct mp_session *m,const struct input_event
  if(m->managed_pending.active&&!m->foreground&&event->type==EV_KEY&&event->value==1&&
     (event->code==KEY_POWER||mp_ui_controls_code(event->code)==BTN_SOUTH))managed_start_cancel(m,NULL);
  if(event->type==EV_KEY&&(event->code==KEY_VOLUMEDOWN||event->code==KEY_VOLUMEUP)){
-  if(event->value){
+  if(event->value==1){ /* the launcher's timer repeats a held key; kernel repeats (2) never step */
    int next=m->volume+(event->code==KEY_VOLUMEUP?5:-5);
    if(next>=0&&next<=100){m->volume=next;audio_volume(m);mp_settings_set(m->settings,MP_SETTING_VOLUME,next);}
    m->volume_changed=mp_session_now_ms();m->dirty=1;
@@ -1261,6 +1262,12 @@ int mp_session_launcher_mode(const struct mp_session *m,uint64_t *pressed_ms)
  if(!m||m->foreground||m->switcher||m->input_captured||m->power_action||!m->mode_held||m->mode_pair)return 0;
  if(pressed_ms)*pressed_ms=m->mode_down;
  return 1;
+}
+/* M held with another key: the OS takes the pair (M + Volume = brightness) and M's release opens nothing. */
+int mp_session_mode_combo(struct mp_session *m)
+{
+ if(!m||!m->mode_held||m->mode_pair)return 0;
+ m->mode_used=1;return 1;
 }
 int mp_session_switcher(const struct mp_session *m){return m&&m->switcher;}
 int mp_session_system_modal(struct mp_session *m,int open)
@@ -1367,6 +1374,14 @@ int mp_session_storage_idle(const struct mp_session *m)
  return 1;
 }
 int mp_session_notifications_visible(const struct mp_session *m){return m&&m->notifications.count;}
+unsigned mp_session_take_notifications(struct mp_session *m,void (*take)(void *,const struct mp_notification_entry *),void *context)
+{
+ if(!m||!m->notifications.count||!take)return 0;
+ unsigned count=m->notifications.count;
+ for(unsigned i=0;i<count;i++)take(context,&m->notifications.entries[i]);
+ m->notifications.count=0;m->dirty=1;
+ return count;
+}
 unsigned mp_session_notifications_wait(const struct mp_session *m,uint64_t now)
 {return m&&m->notifications.count?mp_notifications_wait(&m->notifications,now):UINT_MAX;}
 void mp_session_paint_notifications(const struct mp_session *m,const struct mp_font_surface *surface,struct mp_ui_rect tray)
@@ -1564,6 +1579,18 @@ void mp_session_paint_switcher(struct mp_session *m,const struct mp_font_surface
  if(!m||!m->switcher)return;
  unsigned slots[MP_SESSION_MAX];mp_ui_task tasks[MP_SESSION_MAX];mp_ui_task_detail details[MP_SESSION_MAX];mp_ui_task_manager view;switcher_view(m,slots,tasks,details,&view);
  mp_task_manager_draw(&view,s,NULL);
+}
+unsigned mp_session_switcher_tasks(struct mp_session *m,struct mp_task_view *out,unsigned capacity,unsigned *selected)
+{
+ if(!m||!m->switcher||!out||!capacity)return 0;
+ unsigned slots[MP_SESSION_MAX];mp_ui_task tasks[MP_SESSION_MAX];mp_ui_task_detail details[MP_SESSION_MAX];mp_ui_task_manager view;switcher_view(m,slots,tasks,details,&view);
+ unsigned count=view.switcher.count<capacity?view.switcher.count:capacity;
+ for(unsigned i=0;i<count;i++)
+  out[i]=(struct mp_task_view){.title=tasks[i].title,.status=details[i].status,.accept=details[i].accept,
+   .icon=tasks[i].icon,.icon_width=tasks[i].icon_width,.icon_height=tasks[i].icon_height,.icon_format=tasks[i].icon_format,
+   .closable=tasks[i].closable!=0,.can_stop=details[i].can_stop!=0,.can_force=details[i].can_force!=0};
+ if(selected)*selected=view.switcher.selected<count?view.switcher.selected:0;
+ return count;
 }
 void mp_session_status_bar(struct mp_session *m,struct mp_status_bar *bar,uint64_t now)
 {

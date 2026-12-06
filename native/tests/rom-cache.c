@@ -101,6 +101,14 @@ int main(void)
  assert(mp_rom_cache_add(root,"Roms/gb/G1.gb",2000,0)==0);
  put("Roms/gb/G6.gb","game-6");assert(mp_rom_cache_add(root,"Roms/gb/G6.gb",2001,0)==1);
  assert(mp_rom_cache_lookup(root,"Roms/gb/G2.gb",1,&e)==0&&mp_rom_cache_lookup(root,"Roms/gb/G1.gb",1,&e)==1);
+ /* Clock set back (the MP1 RTC ran 11 days ahead, then was corrected): games played now still count as the most
+  * recent, so a game stamped while the clock ran ahead leaves first instead of staying forever. */
+ assert(mp_rom_cache_add(root,"Roms/gb/G3.gb",900000,0)==0);                 /* played while the clock ran ahead */
+ assert(mp_rom_cache_add(root,"Roms/gb/G4.gb",2002,0)==0&&mp_rom_cache_add(root,"Roms/gb/G5.gb",2003,0)==0&&
+        mp_rom_cache_add(root,"Roms/gb/G6.gb",2004,0)==0&&mp_rom_cache_add(root,"Roms/gb/G1.gb",2005,0)==0);
+ assert(mp_rom_cache_lookup(root,"Roms/gb/G1.gb",1,&e)==1&&e.last_played>900000);
+ put("Roms/gb/G7.gb","game-7");assert(mp_rom_cache_add(root,"Roms/gb/G7.gb",2006,0)==1);
+ assert(mp_rom_cache_lookup(root,"Roms/gb/G3.gb",1,&e)==0&&mp_rom_cache_lookup(root,"Roms/gb/G4.gb",1,&e)==1);
 
  /* too big for the cache: refused before any copy (sparse file) */
  snprintf(path,sizeof path,"%s/Roms/psx/Huge.bin",root);int fd=open(path,O_WRONLY|O_CREAT,0644);assert(fd>=0);
